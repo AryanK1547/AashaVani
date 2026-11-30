@@ -6,3 +6,5 @@ node_modules
 data/records.json*
 reports
 research_notes
+test-results
+scripts

@@ -70,6 +70,15 @@ The built-in parser handles the full flow with no key. If you set `LLM_API_KEY` 
 any OpenAI-compatible API), the server also asks an LLM to fill fields the parser missed.
 Without a key, `/api/extract` returns `"key not set"` and the badge shows *AI key not set*.
 
+## Install and test on a phone (USB)
+Switch on **USB debugging** (and on Xiaomi/Redmi also **Install via USB**), plug the phone in, then:
+
+```bash
+npm run phone          # build, install, test
+npm run phone:watch    # repeat every time the phone is plugged in
+```
+The test runs on sample data, saves the app's own data first and puts it back. It does not test speaking.
+
 ## Guided visits
 Tap a woman on the home screen, or speak a visit. Pregnancy and newborn visits open a checklist where each
 question is **yes, no or not asked**. Speech fills what was said; "हाँ" or "नहीं" answers the highlighted

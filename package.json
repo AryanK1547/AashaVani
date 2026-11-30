@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "android:sync": "cap sync android",
+    "phone": "node scripts/phone.js",
+    "phone:watch": "node scripts/phone.js --watch",
     "test": "node test/parser.test.js && node test/flow.test.js"
   },
   "engines": {
