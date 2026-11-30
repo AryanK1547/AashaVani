@@ -3,7 +3,7 @@
 (function () {
   const cap = window.Capacitor;
   if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return;
-  const { SpeechRecognition: Speech, TextToSpeech: Voice, Printer } = cap.Plugins;
+  const { SpeechRecognition: Speech, TextToSpeech: Voice, Printer, FileShare } = cap.Plugins;
 
   const errorCode = (message) =>
     /permission/i.test(message) ? "not-allowed"
@@ -58,8 +58,10 @@
   window.AshaNative = {
     Recognition,
     // resolves when the sentence has been spoken
-    speak: (text) => Voice.speak({ text, lang: "hi-IN", rate: 0.95 }),
+    speak: (text, lang) => Voice.speak({ text, lang, rate: 0.95 }),
+    hasVoice: (lang) => Voice.isLanguageSupported({ lang }).then((r) => r.supported),
     stop: () => Voice.stop().catch(() => {}),
     print: () => Printer.print(),
+    share: (name, text) => FileShare.share({ name, text }),
   };
 })();

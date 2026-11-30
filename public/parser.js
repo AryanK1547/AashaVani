@@ -32,7 +32,12 @@
   add(40, ["chalis", "chaalis", "चालीस", "forty"]); add(50, ["pachaas", "pachas", "पचास", "fifty"]);
   add(60, ["साठ", "sixty"]); add(70, ["sattar", "सत्तर", "seventy"]); add(80, ["assi", "अस्सी", "eighty"]);
   add(90, ["nabbe", "नब्बे", "ninety"]);
-  const HUNDRED = new Set(["sau", "सौ", "hundred"]);
+  // Marathi words that differ from Hindi
+  add(2, ["दोन"]); add(5, ["पाच"]); add(6, ["सहा"]); add(9, ["नऊ"]); add(10, ["दहा"]); add(15, ["पंधरा"]); add(20, ["वीस"]);
+  add(11, ["अकरा"]); add(12, ["बारा"]); add(14, ["चौदा"]); add(16, ["सोळा"]); add(17, ["सतरा"]); add(18, ["अठरा"]); add(19, ["एकोणीस"]);
+  add(21, ["एकवीस"]); add(22, ["बावीस"]); add(23, ["तेवीस"]); add(24, ["चोवीस"]); add(25, ["पंचवीस"]); add(26, ["सव्वीस"]); add(27, ["सत्तावीस"]);
+  add(28, ["अठ्ठावीस"]); add(29, ["एकोणतीस"]); add(31, ["एकतीस"]); add(40, ["चाळीस"]); add(50, ["पन्नास"]); add(80, ["ऐंशी", "ऐशी"]); add(90, ["नव्वद"]);
+  const HUNDRED = new Set(["sau", "सौ", "hundred", "शे", "शंभर"]);
   const ENGLISH_SMALL = new Set(["one", "two"]);
   const ENGLISH_TENS = new Set(["ten", "eleven", "twelve", "fifteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]);
 
@@ -42,15 +47,18 @@
   addO(1, ["pehla", "पहला"]); addO(2, ["doosra", "dusra", "दूसरा"]); addO(3, ["teesra", "tisra", "तीसरा"]);
   addO(4, ["chautha", "चौथा"]); addO(5, ["panchwa", "paanchwa", "पांचवां", "पाँचवाँ", "पांचवा"]);
   addO(6, ["chhatha", "chhatwa", "छठा", "छठवां"]); addO(7, ["satwa", "saatwa", "satwan", "satva", "saatva", "saatvan", "सातवां", "सातवाँ", "सातवा"]);
+  addO(1, ["पहिला", "पहिल्या"]); addO(2, ["दुसरा", "दुसऱ्या"]); addO(3, ["तिसरा", "तिसऱ्या"]); addO(4, ["चौथ्या"]); addO(5, ["पाचवा", "पाचव्या"]);
+  addO(6, ["सहावा", "सहाव्या"]); addO(7, ["सातव्या"]); addO(8, ["आठव्या"]); addO(9, ["नववा", "नवव्या"]);
   addO(8, ["athwa", "aathwa", "athva", "aathva", "aathvan", "आठवां", "आठवाँ", "आठवा"]); addO(9, ["nauwa", "nauvan", "नौवां", "नौवाँ", "नौवा"]);
 
   // "saath" (60 / with) and "do" (2 / give) are numbers only next to a number context
   const CONTEXT_NUM = { saath: 60, do: 2 };
   const BEFORE_NUM = new Set(["by", "बाय", "bp", "बीपी", "sau", "सौ", "hundred"]);
-  const AFTER_NUM = new Set(["by", "बाय", "mahina", "mahine", "month", "months", "महीना", "महीने", "tarikh", "tareekh", "तारीख"]);
+  const AFTER_NUM = new Set(["by", "बाय", "mahina", "mahine", "month", "months", "महीना", "महीने", "महिना", "महिने", "tarikh", "tareekh", "तारीख"]);
 
   function convertNumbers(text) {
-    const tokens = normalize(text).split(" ");
+    // Marathi joins the hundreds into one word: "एकशे वीस" is 120
+    const tokens = normalize(text).replace(/(एक|दोन)शे(?=\s|$)/g, "$1 शे").split(" ");
     tokens.forEach((t, i) => {
       if (CONTEXT_NUM[t] && (BEFORE_NUM.has(tokens[i - 1]) || AFTER_NUM.has(tokens[i + 1]))) tokens[i] = String(CONTEXT_NUM[t]);
     });
@@ -91,7 +99,7 @@
   const similarity = (a, b) => 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
 
   // Everyday visit words that sit close to a name ("महीना" is one letter away from "मीना")
-  const NOT_NAMES = new Set(["महीना", "महीने", "महिना", "महिने", "mahina", "mahine", "month", "months"]);
+  const NOT_NAMES = new Set(["महीना", "महीने", "महिना", "महिने", "महिन्यात", "महिन्याची", "महिन्याचा", "mahina", "mahine", "month", "months"]);
 
   function matchBeneficiary(text, list) {
     const words = text.split(" ").map((w) => (NOT_NAMES.has(w) ? "_" : w));
@@ -131,23 +139,26 @@
   const KW = {
     yes: ["haan", "han", "haa", "हाँ", "हां", "हा", "sahi", "सही", "theek", "thik", "ठीक", "yes", "ok", "okay", "जी हाँ", "bilkul", "बिल्कुल"],
     no: ["nahi", "nahin", "नहीं", "नही", "galat", "गलत", "no", "wrong", "badlo", "बदलो"],
-    earnings: ["paisa", "paise", "पैसा", "पैसे", "kamai", "कमाई", "kamaya", "कमाया", "earning", "कितना बना", "kitna bana"],
-    schedule: ["kiske", "किसके", "kahan", "कहाँ", "कहां", "kaun", "कौन", "jaana hai", "जाना है", "list", "लिस्ट"],
+    earnings: ["paisa", "paise", "पैसा", "पैसे", "kamai", "कमाई", "kamaya", "कमाया", "earning", "कितना बना", "kitna bana", "कमावले", "किती झाले", "किती मिळाले"],
+    schedule: ["kiske", "किसके", "kahan", "कहाँ", "कहां", "kaun", "कौन", "jaana hai", "जाना है", "list", "लिस्ट", "कोणाकडे", "कुठे", "जायचे", "यादी"],
+    submit: ["रिपोर्ट भेजो", "रिपोर्ट भेज दो", "report bhejo", "सबमिट", "submit", "अहवाल पाठवा", "रिपोर्ट पाठवा"],
     claim: ["claim", "क्लेम", "फॉर्म", "फार्म", "form"],
-    undo: ["pichla hatao", "pichhla hatao", "पिछला हटाओ", "पिछली हटाओ", "undo", "hata do", "हटा दो"],
+    undo: ["pichla hatao", "pichhla hatao", "पिछला हटाओ", "पिछली हटाओ", "undo", "hata do", "हटा दो", "शेवटची भेट काढा", "शेवटची काढा", "काढून टाका"],
     but: ["lekin", "लेकिन", "magar", "मगर", "par", "पर", "but", "ruko", "रुको"],
-    tomorrow: ["kal", "कल", "tomorrow"],
-    ANC: ["garbh", "गर्भ", "pregnant", "प्रेग्नेंट", "anc", "महीना", "महीने", "mahina", "mahine"],
+    tomorrow: ["kal", "कल", "tomorrow", "उद्या"],
+    ANC: ["garbh", "गर्भ", "pregnant", "प्रेग्नेंट", "anc", "महीना", "महीने", "mahina", "mahine", "महिना", "महिने", "महिन्या", "गरोदर"],
     newborn: ["navjat", "नवजात", "newborn", "hbnc", "नवजात शिशु", "बच्चा पैदा"],
-    vaccination: ["teeka", "tika", "टीका", "टीके", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta", "पेंटा", "खसरा", "measles"],
-    TB: ["tb", "टीबी", "टी बी", "tuberculosis"],
+    vaccination: ["teeka", "tika", "टीका", "टीके", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta", "पेंटा", "खसरा", "measles", "लस", "गोवर"],
+    TB: ["tb", "टीबी", "टी बी", "tuberculosis", "क्षयरोग"],
   };
+  // Answers used only while the app is speaking Marathi ("हो" also means other things in Hindi)
+  const MARATHI = { yes: ["होय", "हो", "बरोबर", "चालेल"], no: ["नाही", "नको", "चूक", "चुकीचे", "बदला"] };
   const MEDS = {
-    IFA: ["iron", "आयरन", "आइरन", "ifa", "खून की गोली", "khoon ki goli", "लाल गोली"],
-    calcium: ["calcium", "कैल्शियम", "कैल्सियम"],
-    TB_dose: ["tb ki dawa", "टीबी की दवा", "dose", "डोज", "dawai khilayi", "दवा खिलाई", "दवाई खिलाई", "दवा दी", "दवाई दी"],
+    IFA: ["iron", "आयरन", "आइरन", "ifa", "खून की गोली", "khoon ki goli", "लाल गोली", "आयर्न", "लोहाच", "लाल गोळी"],
+    calcium: ["calcium", "कैल्शियम", "कैल्सियम", "कॅल्शियम", "कॅल्शिअम"],
+    TB_dose: ["tb ki dawa", "टीबी की दवा", "dose", "डोज", "dawai khilayi", "दवा खिलाई", "दवाई खिलाई", "दवा दी", "दवाई दी", "टीबीचे औषध", "टीबीची गोळी", "औषध दिले"],
     ORS: ["ors", "ओआरएस", "घोल"],
-    vaccine: ["teeka", "tika", "टीका", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta"],
+    vaccine: ["teeka", "tika", "टीका", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta", "लस"],
   };
   // Danger signs from the ASHA training lists for pregnancy and newborns (research report, step 1).
   // Phrases describe the problem, never just the body function: "saans" alone is not a sign.
@@ -168,21 +179,37 @@
       "breathing difficulty", "difficulty breathing", "fast breathing", "chest indrawing"],
     "fits / unconscious": ["daura", "दौरा", "jhatke", "झटके", "behosh", "बेहोश", "fits"],
   };
+  const MARATHI_DANGER = {
+    "bleeding": ["रक्तस्राव", "रक्त येत", "रक्त जात", "अंगावरून जात"],
+    "high fever": ["जास्त ताप", "खूप ताप", "तीव्र ताप"],
+    "swelling": ["सूज"],
+    "severe headache": ["डोकेदुखी", "डोके दुख", "डोकं दुख"],
+    "blurred vision": ["धूसर", "अंधुक"],
+    "severe abdominal pain": ["पोटात तीव्र", "पोटात खूप दुख", "पोटात जोरात दुख"],
+    "baby moving less": ["हालचाल कमी", "हालचाल बंद", "बाळ हलत नाही"],
+    "waters broken": ["पाणमोट फुट", "पाण्याची पिशवी फुट"],
+    "baby not feeding": ["दूध पीत नाही", "दूध पित नाही"],
+    "baby limp": ["लुळे", "लुळं"],
+    "jaundice": ["कावीळ"],
+    "breathing difficulty": ["श्वास घेण्यास त्रास", "श्वास घ्यायला त्रास", "धाप लाग", "श्वास जलद", "जलद श्वास"],
+    "fits / unconscious": ["बेशुद्ध"],
+  };
+  for (const [sign, words] of Object.entries(MARATHI_DANGER)) DANGER[sign].push(...words);
   // "तेज़"/"तेज" and "साँस"/"सांस" are the same word to a listener
   const fold = (s) => s.replace(/\u093c/g, "").replace(/\u0901/g, "\u0902");
   const MONTHS = [
-    ["january", "jan", "जनवरी"], ["february", "feb", "फरवरी"], ["march", "मार्च"], ["april", "अप्रैल"], ["may", "मई"],
-    ["june", "जून"], ["july", "जुलाई"], ["august", "अगस्त"], ["september", "सितंबर", "सितम्बर"], ["october", "अक्टूबर"],
-    ["november", "nov", "नवंबर", "नवम्बर"], ["december", "dec", "दिसंबर", "दिसम्बर"],
+    ["january", "jan", "जनवरी", "जानेवारी"], ["february", "feb", "फरवरी", "फेब्रुवारी"], ["march", "मार्च"], ["april", "अप्रैल", "एप्रिल"], ["may", "मई", "मे"],
+    ["june", "जून"], ["july", "जुलाई", "जुलै"], ["august", "अगस्त", "ऑगस्ट"], ["september", "सितंबर", "सितम्बर", "सप्टेंबर"], ["october", "अक्टूबर", "ऑक्टोबर"],
+    ["november", "nov", "नवंबर", "नवम्बर", "नोव्हेंबर"], ["december", "dec", "दिसंबर", "दिसम्बर", "डिसेंबर"],
   ];
 
   // ---------- Negation ----------
   // "सूजन नहीं है" / "no swelling" must not count as swelling.
-  const NEG_AFTER = new Set(["nahi", "nahin", "nai", "नहीं", "नही", "not"]);
+  const NEG_AFTER = new Set(["nahi", "nahin", "nai", "नहीं", "नही", "नाही", "नाहीत", "नाहीये", "not"]);
   const NEG_BEFORE = new Set(["no", "not", "bina", "बिना", "without"]);
   // A "nahi" beyond these words belongs to something else ("khoon aa raha hai, ruk nahi raha")
   const NEG_STOP = new Set(["hai", "है", "tha", "था", "thi", "थी", "aur", "और", "lekin", "लेकिन", "par", "पर", "but", "magar", "मगर",
-    "ruk", "रुक", "band", "बंद", "kam", "कम", "bp", "बीपी"]);
+    "ruk", "रुक", "band", "बंद", "kam", "कम", "bp", "बीपी", "आहे", "होता", "होती", "आणि", "पण", "रक्तदाब"]);
 
   // "iron aur calcium dono nahi di" denies both
   const BOTH_DENIED = /^(?:aur|और) .{0,40}?(?:dono|दोनों|दोनो) (?:nahi|nahin|नहीं|नही)/;
@@ -237,16 +264,16 @@
         }
       }
     }
-    const tarikh = text.match(/(\d{1,2})\s*(tarikh|tareekh|तारीख|तारीक|तारिख|date)/);
+    const tarikh = text.match(/(\d{1,2})\s*(tarikh|tareekh|तारीख|तारीक|तारिख|तारखे|date)/);
     if (tarikh) {
       const d = new Date(t0.getFullYear(), t0.getMonth(), Number(tarikh[1]));
       if (d <= t0) d.setMonth(d.getMonth() + 1, Number(tarikh[1]));
       return d.getDate() === Number(tarikh[1]) ? iso(d) : null;
     }
-    const days = text.match(/(\d{1,2})\s*(din|दिन|days?)\s*(baad|बाद|me|में|later)/);
+    const days = text.match(/(\d{1,2})\s*(din|दिन|दिवस|days?)\s*(baad|बाद|me|में|later|ांनी|ानंतर|नंतर)/);
     if (days) { const d = new Date(t0); d.setDate(d.getDate() + Number(days[1])); return iso(d); }
-    if (has(text, ["agle hafte", "अगले हफ्ते", "अगले हफ़्ते", "next week"])) { const d = new Date(t0); d.setDate(d.getDate() + 7); return iso(d); }
-    if (has(text, ["agli", "अगली", "next", "फिर", "phir"]) && has(text, KW.tomorrow)) { const d = new Date(t0); d.setDate(d.getDate() + 1); return iso(d); }
+    if (has(text, ["agle hafte", "अगले हफ्ते", "अगले हफ़्ते", "next week", "पुढच्या आठवड्यात"])) { const d = new Date(t0); d.setDate(d.getDate() + 7); return iso(d); }
+    if (has(text, ["agli", "अगली", "next", "फिर", "phir", "पुढ", "पुन्हा"]) && has(text, KW.tomorrow)) { const d = new Date(t0); d.setDate(d.getDate() + 1); return iso(d); }
     return null;
   }
 
@@ -261,17 +288,17 @@
 
     // BP: "120 by 80", "120 बाय 80", or "bp 120 80"
     let bp = text.match(/(\d{2,4})\s*(?:by|बाय|बटा|बट्टा|upon|over|पर)\s*(\d{2,3})/);
-    if (!bp) bp = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर|blood pressure)\s*(\d{2,4})\s+(?:(?:aur|और|and)\s+)?(\d{2,3})/);
+    if (!bp) bp = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर|रक्तदाब|blood pressure)\s*(\d{2,4})\s+(?:(?:aur|और|आणि|and)\s+)?(\d{2,3})/);
     if (bp) { fields.bp_systolic = Number(bp[1]); fields.bp_diastolic = Number(bp[2]); }
     else {
-      const single = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर)\s*(\d{2,4})/);
+      const single = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर|रक्तदाब)\s*(\d{2,4})/);
       if (single) fields.bp_systolic = Number(single[1]);
     }
 
-    const pm = text.match(/(\d{1,2})\s*(?:va|वां|वाँ)?\s*(mahina|mahine|mahina|महीना|महीने|महिना|महिने|माह|maah|month|months|मास)/);
+    const pm = text.match(/(\d{1,2})\s*(?:va|वां|वाँ)?\s*(mahina|mahine|mahina|महीना|महीने|महिना|महिने|महिन्या|माह|maah|month|months|मास)/);
     if (pm) fields.pregnancy_month = Number(pm[1]);
     else {
-      const after = text.match(/(?:mahina|mahine|महीना|महीने|महिना|month)\s+(\d{1,2})(?=\s|$)/); // "महीना 7 है"
+      const after = text.match(/(?:mahina|mahine|महीना|महीने|महिना|महिने|month)\s+(\d{1,2})(?=\s|$)/); // "महीना 7 है"
       if (after) fields.pregnancy_month = Number(after[1]);
     }
 
@@ -333,16 +360,18 @@
     f.medicines.length || f.medicines_denied.length || f.danger_signs.length || f.danger_denied.length);
 
   // Commands and yes/no answers
-  function detectIntent(rawText) {
+  function detectIntent(rawText, lang) {
     const text = normalize(rawText);
     const words = text.split(" ");
     const hasWord = (list) => list.some((k) => (k.includes(" ") ? text.includes(k) : words.includes(k)));
     if (hasWord(KW.undo)) return "undo";
+    if (hasWord(KW.submit)) return "submit";
     if (hasWord(KW.claim)) return "claim";
     if (hasWord(KW.earnings)) return "earnings";
     if (hasWord(KW.schedule)) return hasWord(KW.tomorrow) ? "tomorrow" : "today";
-    if (hasWord(KW.no) || hasWord(KW.but)) return "no";
-    if (hasWord(KW.yes) || text === "ji" || text === "जी") return "yes";
+    const extra = lang === "mr" ? MARATHI : { yes: [], no: [] };
+    if (hasWord(KW.no) || hasWord(KW.but) || hasWord(extra.no)) return "no";
+    if (hasWord(KW.yes) || hasWord(extra.yes) || text === "ji" || text === "जी") return "yes";
     return null;
   }
 

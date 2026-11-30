@@ -5,14 +5,15 @@ services:
       - "3000:3000"
     environment:
       - PORT=3000
-      # Access code for sync and the ANM dashboard. Set it before putting the app online.
-      - SYNC_KEY=${SYNC_KEY:-}
+      # Demo logins for judges. Set DEMO_ACCOUNTS=0 and a long STAFF_CODE before real use.
+      - DEMO_ACCOUNTS=${DEMO_ACCOUNTS:-1}
+      - STAFF_CODE=${STAFF_CODE:-}
       # Optional AI extraction. The app works fully without these.
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_BASE_URL=${LLM_BASE_URL:-https://api.openai.com/v1}
       - LLM_MODEL=${LLM_MODEL:-gpt-4o-mini}
     volumes:
-      - asha-data:/app/data # synced records survive a rebuild
+      - asha-data:/app/data # the database survives a rebuild
     restart: unless-stopped
 volumes:
   asha-data:

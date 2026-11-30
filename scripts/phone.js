@@ -2,7 +2,8 @@
 //   npm run phone            build, install, test once
 //   npm run phone:watch      stay running; do it each time a phone is plugged in
 //   options: --no-build  --no-test
-// The test uses sample data. The app's own data on the phone is saved first and put back afterwards.
+// The test runs in the app's test mode with sample data. The real records are not read or changed.
+//   ANDROID_SERIAL=<serial> picks one device when several are connected
 const { execFileSync, spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -12,7 +13,7 @@ const ROOT = path.join(__dirname, "..");
 const APP_ID = "in.ashavaani.app";
 const APK = path.join(ROOT, "android/app/build/outputs/apk/debug/app-debug.apk");
 const OUT = path.join(ROOT, "test-results");
-const PORT = 3961, DEBUG_PORT = 9341, KEY = "phone-test";
+const PORT = 3961, DEBUG_PORT = 9341;
 const args = new Set(process.argv.slice(2));
 const windows = process.platform === "win32";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -70,8 +71,9 @@ function devices() {
   return execFileSync(ADB, ["devices"], { encoding: "utf8" }).split("\n").slice(1)
     .map((line) => line.trim().split(/\s+/)).filter((p) => p.length === 2).map(([serial, state]) => ({ serial, state }));
 }
-// A real phone is preferred over a virtual one
-const pick = (list) => list.filter((d) => d.state === "device").sort((a, b) => a.serial.startsWith("emulator") - b.serial.startsWith("emulator"))[0];
+// A real phone is preferred over a virtual one. ANDROID_SERIAL picks a particular device.
+const pick = (list) => list.filter((d) => d.state === "device" && (!process.env.ANDROID_SERIAL || d.serial === process.env.ANDROID_SERIAL))
+  .sort((a, b) => a.serial.startsWith("emulator") - b.serial.startsWith("emulator"))[0];
 
 async function waitForPhone() {
   let said = "";
@@ -81,7 +83,7 @@ async function waitForPhone() {
     if (ready) return ready.serial;
     const message = list.some((d) => d.state === "unauthorized")
       ? "Phone found. Unlock it and tap ALLOW on the 'USB debugging' question."
-      : "Waiting for a phone. Plug it in with USB debugging switched on.";
+      : "Waiting for a phone. Use a data cable, switch on USB debugging and choose 'File transfer' on the phone.";
     if (message !== said) console.log(message);
     said = message;
     await sleep(2000);
@@ -119,13 +121,25 @@ async function connect(serial) {
   throw new Error("Could not reach the app. Keep the phone unlocked with the app on screen.");
 }
 
+// Runs in the page: a fingerprint of everything except test data, to prove the test left it alone
+const FINGERPRINT = `(() => {
+  const text = JSON.stringify(Object.entries(localStorage).filter(([k]) => !k.startsWith("ashatest_")).sort());
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+  return text.length + ":" + hash;
+})()`;
+const CLEAR_TEST = `Object.keys(localStorage).filter((k) => k.startsWith("ashatest_")).forEach((k) => localStorage.removeItem(k))`;
+
 async function test(serial) {
   console.log("\n[3/3] Testing on the phone (keep it unlocked)...");
-  const dataFile = path.join(os.tmpdir(), `asha-phone-${Date.now()}.json`);
-  const backupFile = path.join(os.tmpdir(), `asha-phone-backup-${serial.replace(/\W/g, "_")}.json`);
-  const server = spawn(process.execPath, [path.join(ROOT, "server.js")], { env: { ...process.env, PORT: String(PORT), SYNC_KEY: KEY, DATA_FILE: dataFile, LLM_API_KEY: "" }, stdio: "ignore" });
+  // a test left running earlier would answer in place of this one and spoil the checks
+  if (await fetch(`http://localhost:${PORT}/api/health`).then(() => true, () => false)) {
+    throw new Error(`Port ${PORT} is busy, probably an earlier "npm run phone" that is still running. Close it and try again.`);
+  }
+  const dataFile = path.join(os.tmpdir(), `asha-phone-${Date.now()}.db`);
+  const server = spawn(process.execPath, [path.join(ROOT, "server.js")], { env: { ...process.env, PORT: String(PORT), DB_FILE: dataFile, DEMO_ACCOUNTS: "1", LLM_API_KEY: "" }, stdio: "ignore" });
   const errors = [];
-  let ws, js, failed = 0, restore = false;
+  let ws, js, before = null, failed = 0, shots = 0;
   const check = (name, ok, detail = "") => { console.log(`      ${ok ? "pass" : "FAIL"}  ${name}${ok || !detail ? "" : "  -> " + detail}`); if (!ok) failed++; };
   try {
     adb(serial, "reverse", `tcp:${PORT}`, `tcp:${PORT}`);
@@ -135,10 +149,12 @@ async function test(serial) {
     ws.onmessage = (m) => {
       const d = JSON.parse(m.data);
       if (d.id) waiting[d.id](d.result);
-      if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description);
+      // the Android shell can call into the page while it is still reloading; that is not an error in the app
+      if (d.method === "Runtime.exceptionThrown" && !(d.params.exceptionDetails.url || "").length && /reading .triggerEvent/.test(JSON.stringify(d.params.exceptionDetails))) return;
+      if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.exception?.value || JSON.stringify(d.params.exceptionDetails).slice(0, 300));
     };
-    const cmd = (method, params = {}) => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("The phone stopped answering")), 20000);
+    const cmd = (method, params = {}, limit = 20000) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("The phone stopped answering")), limit);
       waiting[++id] = (r) => { clearTimeout(timer); resolve(r); };
       ws.send(JSON.stringify({ id, method, params }));
     });
@@ -150,17 +166,36 @@ async function test(serial) {
     await cmd("Runtime.enable");
     const reload = async () => { await js("setTimeout(() => location.reload(), 50)"); await sleep(3000); };
 
-    // keep the app's own data safe: finish an interrupted restore first, then save a copy
-    if (fs.existsSync(backupFile)) { await putBack(js, backupFile); await reload(); }
-    fs.writeFileSync(backupFile, await js("JSON.stringify({ ...localStorage })"));
-    restore = true;
-    await js(`localStorage.clear(); localStorage.setItem("asha_server", JSON.stringify("http://localhost:${PORT}")); localStorage.setItem("asha_key", JSON.stringify("${KEY}"))`);
+    await sleep(2000); // let the app finish starting before the fingerprint is taken
+    before = await js(FINGERPRINT);
+    const api = (url, token, body) => fetch(`http://localhost:${PORT}${url}`, {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    }).then((r) => r.json());
+    const session = await api("/api/login", null, { phone: "9000000001", password: "demo1234" });
+    await js(`${CLEAR_TEST};
+      localStorage.setItem("ashatest_server", JSON.stringify("http://localhost:${PORT}"));
+      localStorage.setItem("ashatest_session", JSON.stringify(${JSON.stringify(session)}));
+      sessionStorage.setItem("asha_test", "1")`);
     await reload();
+    await sleep(2000); // the families and visits arrive from the server
+    if (!(await js(`document.getElementById("testBadge")?.classList.contains("hidden") === false`))) {
+      throw new Error("The app did not switch to test mode, so nothing was tested. Run again without --no-build.");
+    }
 
     const text = (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.textContent || ""`);
     const shown = (elementId) => js(`!document.getElementById("${elementId}").classList.contains("hidden")`);
     const click = async (selector) => { await js(`document.querySelector(${JSON.stringify(selector)}).click()`); await sleep(900); };
-    const shot = (name) => { fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSync(path.join(OUT, name + ".png"), execFileSync(ADB, ["-s", serial, "exec-out", "screencap", "-p"], { maxBuffer: 1 << 26 })); };
+    // only the app's own screen is captured, never the status bar or notifications
+    const shot = async (name) => {
+      try {
+        const picture = await cmd("Page.captureScreenshot", {}, 8000);
+        if (!picture?.data) return;
+        fs.mkdirSync(OUT, { recursive: true });
+        fs.writeFileSync(path.join(OUT, name + ".png"), Buffer.from(picture.data, "base64"));
+        shots++;
+      } catch { /* not every phone can capture; no check depends on it */ }
+    };
 
     check("App started with the Android bridge", await js("Boolean(window.AshaNative)"));
     check("Speech recognition available", await js("Capacitor.Plugins.SpeechRecognition.available().then(r => r.available, () => false)"));
@@ -170,8 +205,10 @@ async function test(serial) {
       voice = await js("Capacitor.Plugins.TextToSpeech.isLanguageSupported({ lang: 'hi-IN' }).then(r => r.supported, () => false)");
     }
     check("Hindi voice available", voice);
+    check("Marathi voice available", await js("Capacitor.Plugins.TextToSpeech.isLanguageSupported({ lang: 'mr-IN' }).then(r => r.supported, () => false)"),
+      "download Marathi in the phone's Text-to-speech settings");
     check("Today's list is shown", (await js("document.querySelectorAll('#dueList [data-visit]').length")) >= 3);
-    shot("1-home");
+    await shot("1-home");
 
     await click('[data-visit="b1"]');
     check("Consent is asked first", (await text("#reply")).includes("पूछिए"));
@@ -180,7 +217,7 @@ async function test(serial) {
     await click('[data-q="bleeding"][data-v="no"]');
     await click('[data-q="movement"][data-v="yes"]');
     check("Danger answer raises the alert", await shown("dangerBanner"));
-    shot("2-checklist");
+    await shot("2-checklist");
     await click('[data-act="save"]');
     check("Unasked danger questions are announced", (await text("#reply")).includes("नहीं पूछे"));
     await click('[data-act="save"]');
@@ -192,37 +229,40 @@ async function test(serial) {
     await click('[data-act="cancel"]');
 
     await sleep(2000);
-    const records = await fetch(`http://localhost:${PORT}/api/records`, { headers: { "X-Sync-Key": KEY } }).then((r) => r.json());
-    check("Visit reached the server over USB", records.records.length === 1, JSON.stringify(records).slice(0, 200));
+    const synced = await api("/api/sync", session.token, {});
+    const today = synced.records.filter((r) => r.beneficiaryId === "b1" && !r.deleted && r.fields?.answers?.movement === "yes");
+    check("Visit reached the server over USB", today.length === 1, JSON.stringify(synced).slice(0, 200));
     await click('[data-tab="claim"]'); await click("#makeClaim");
     check("Claim form fills", (await js("document.querySelectorAll('#claimRows tr').length")) > 1);
-    shot("3-claim");
+    await shot("3-claim");
+    await click("#submitReport"); await click("#choices button.yes"); await sleep(2000);
+    check("Monthly report reaches the supervisor", (await api("/api/reports", session.token)).reports.length === 3, await text("#reply"));
+    await click('[data-tab="ledger"]');
+    await shot("4-earnings");
+    await click('[data-tab="home"]'); await click("#lang-mr");
+    check("Marathi readout switches on", (await text("#reply")).includes("मराठीत"));
+    await shot("5-marathi");
     check("No errors in the app", errors.length === 0, errors.join(" | "));
   } finally {
-    if (restore) {
+    if (before !== null) {
       try {
         await sleep(1000);
-        await putBack(js, backupFile);
-        await js("setTimeout(() => location.reload(), 50)");
-        console.log("      Your app data was put back.");
+        check("Your app data was not touched", (await js(FINGERPRINT)) === before);
+        await js(`sessionStorage.removeItem("asha_test"); ${CLEAR_TEST}; setTimeout(() => location.reload(), 50)`);
       } catch {
-        console.log(`      Could not put the app data back now. Run this again with the phone connected (copy kept at ${backupFile}).`);
+        console.log("      The phone stopped answering. Close and reopen the app to leave test mode.");
+        failed++;
       }
     }
     ws?.close();
-    server.kill();
+    if (server.exitCode === null) { const gone = new Promise((resolve) => server.once("exit", resolve)); server.kill(); await gone; }
     fs.rmSync(dataFile, { force: true });
     try { adb(serial, "reverse", "--remove", `tcp:${PORT}`); adb(serial, "forward", "--remove", `tcp:${DEBUG_PORT}`); } catch { /* unplugged */ }
   }
-  console.log(failed ? `\n${failed} check(s) FAILED. Screenshots: test-results/` : "\nAll phone checks passed. Screenshots: test-results/");
+  const pictures = shots ? " Screenshots: test-results/" : "";
+  console.log(failed ? `\n${failed} check(s) FAILED.${pictures}` : `\nAll phone checks passed.${pictures}`);
   console.log("Check by hand: speak a visit in Hindi, listen to the reply, and try the ANM call button.");
   return failed === 0;
-}
-
-async function putBack(js, backupFile) {
-  const saved = fs.readFileSync(backupFile, "utf8");
-  await js(`localStorage.clear(); for (const [k, v] of Object.entries(JSON.parse(${JSON.stringify(saved)}))) localStorage.setItem(k, v)`);
-  fs.rmSync(backupFile); // it can hold health records
 }
 
 // ---------- Main ----------

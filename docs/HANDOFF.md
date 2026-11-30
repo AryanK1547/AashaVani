@@ -1,5 +1,29 @@
 # AshaVaani session log
 
+## 2026-11-30 - Accounts, roles, database, reports
+
+**Done:** Sign-up and login for ASHA, ANM and block officer; SQLite (`db.js`); own families; offline-first sync both ways; monthly report with approve / return / pay; CSV from app (share sheet on Android) and dashboard. The access code (`SYNC_KEY`) and `records.json` are gone. Verified: `npm test` (37 parser, 29 flow), headless Chrome walkthrough of all roles, Docker image without keys, `npm run phone` 17/17. A copy of the earlier version is in `../backup-before-accounts`.
+
+**Pending:** Try the Android CSV share sheet and Marathi speech by hand; commit and push to a public repo; video; pitch deck. Deadline 30 Nov 23:59.
+
+## 2026-11-30 - Full Marathi interface (round 2 submission)
+
+**Done:** Whole screen, dashboard, replies and recognition follow the Hindi/Marathi switch; Marathi dictation in the parser. Verified: `npm test` (37 parser, 25 flow), Docker image serves the app without keys, `npm run phone` 16/16 on a Redmi Note 9 Pro Max. A stale phone test holding port 3961 caused false failures; the script now reports a busy port.
+
+**Pending:** Speak Marathi on the phone by hand; Marathi wording review; commit, push to a public GitHub repo (no remote yet), video, pitch deck. Deadline 30 Nov 23:59.
+
+## 2026-11-30 - Marathi readout and roomier layout
+
+**Done:** Hindi / Marathi switch for spoken replies, answer buttons and checklist questions (`public/lang.js`). Larger spacing and text, smaller voice dock, earnings as blocks. Verified: `npm test` (37 parser, 23 flow); headless Chrome at 393x820 and 360x640, no sideways overflow or errors.
+
+**Pending:** Run `npm run phone` with the phone connected (it dropped off USB before the test), check the Marathi voice. Marathi wording review. Recognition is still Hindi only.
+
+## 2026-11-30 - Install and test over USB
+
+**Done:** `npm run phone` and `npm run phone:watch` (`scripts/phone.js`) build, install and test. The first version cleared the app's data and restored it, and its restore check failed, so it was replaced by a test mode (`ashatest_` storage names, red टेस्ट मोड badge) that never reads or writes real records.
+
+**Pending:** Run on a real phone (Windows did not detect it over USB). `android/gradle/wrapper/gradle-wrapper.properties` was changed outside these sessions to Gradle 9.7.1; left uncommitted.
+
 ## 2026-11-30 - Redesign step 2: guided checklists, cleaner look
 
 **Done:** Pregnancy and newborn visits run on a checklist (`public/visits.js`): yes / no / not asked, prefilled from speech, HBNC day, optional measurements, alert on any danger answer, warning before saving with unasked danger questions. Tap a woman on the home list to start. Home shows work counts instead of money; the save message gives the next visit. TB and vaccination keep the read-back flow. Verified: `npm test` (37 parser, 19 flow); headless Chrome screenshots.

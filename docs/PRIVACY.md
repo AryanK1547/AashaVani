@@ -1,6 +1,6 @@
 # AshaVaani: privacy and consent
 
-This describes the hackathon prototype, which uses sample beneficiaries. It is a design note, not legal advice, and the app is **not yet compliant** with India's Digital Personal Data Protection (DPDP) Act, 2023.
+This describes the hackathon prototype. Use made-up people only. It is a design note, not legal advice, and the app is **not yet compliant** with India's Digital Personal Data Protection (DPDP) Act, 2023.
 
 ## What is handled
 
@@ -8,7 +8,10 @@ This describes the hackathon prototype, which uses sample beneficiaries. It is a
 |---|---|
 | Voice | Not stored by the app. The browser's speech recognition may send audio to its maker's service (in Chrome, Google). |
 | Transcript text | Not stored. Sent to the server and on to an AI provider only if an AI key is configured, together with the list of beneficiary names. |
-| Visit record: beneficiary ID, visit type, date, pregnancy month, blood pressure, medicines, danger signs, next visit, incentive amount and claim status, consent date, confirmation time | Saved in the phone browser, then synced to the app server. |
+| Family record: name, work type, village, pregnancy month or birth date, next visit | Saved on the phone, then in the server database under the ASHA's account. |
+| Visit record: visit type, date, pregnancy month, blood pressure, medicines, danger signs, checklist answers, next visit, amount and claim status, consent date | Saved on the phone, then in the server database. Danger signs are visible to the area's ANM after sync; the rest once sent in a report. The block officer sees reports. |
+| Accounts: name, mobile number, role, area, password | Server database. The password is stored only as a salted scrypt hash. |
+| CSV export | Holds names and health details. It goes wherever the user sends it. |
 | Location | Not collected. |
 
 ## Consent and control
@@ -20,15 +23,17 @@ This describes the hackathon prototype, which uses sample beneficiaries. It is a
 
 ## Protection in the prototype
 
-- With `SYNC_KEY` set, syncing, AI extraction and the ANM dashboard require that code. **Without it, anyone who can reach the server can send records and use AI extraction.** The dashboard stays off.
-- The server keeps only expected fields, limits request size and rate, and sends basic security headers.
+- Every data request needs a signed-in session. An ASHA reads her own records, an ANM her area's, the block officer all submitted reports.
+- ANM and officer accounts need a staff code. Sign-in attempts and requests are rate-limited.
+- The server keeps only expected fields, strips markup from free text, sets amounts itself and keeps submitted visits unchanged.
+- **Demo logins with a public password are on by default. Set `DEMO_ACCOUNTS=0` before real data is entered.**
 
 ## Gaps to close before real use
 
 1. A full notice in the beneficiary's language: purpose, who sees the data, how to withdraw consent and complain. Today it is a single question, there is no way to withdraw, and consent rests on the ASHA's report.
 2. Children's data (newborn and vaccination visits) and beneficiaries under 18 need a parent or guardian consent flow, subject to any health-service exemption that applies.
-3. Individual logins for ASHAs and ANMs in place of one shared code, with access limited to their own area and an access log.
-4. HTTPS, and encryption of stored data. Records are currently plain text in the browser and in a server file.
+3. Verified staff accounts, phone number verification, password reset, an access log, and an ASHA's area assigned by an administrator (today she types it herself).
+4. HTTPS, and encryption of stored data. Records are plain text on the phone and in the database file.
 5. Retention periods, access, correction and erasure requests, and a breach response process.
 6. Speech recognition that runs on the device or under a data processing agreement.
 7. Legal review against the DPDP Act and Rules, and approval from the state health department.

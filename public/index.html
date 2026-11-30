@@ -33,31 +33,65 @@
     <img src="icon.svg" alt="" width="40" height="40" />
     <div class="brand">
       <h1>आशा वाणी</h1>
-      <p class="tag">घर भ्रमण रजिस्टर</p>
+      <div class="badges">
+        <span id="netBadge" class="badge ok">ऑनलाइन</span>
+        <span id="syncBadge" class="badge warn hidden">सिंक बाकी: 0</span>
+        <span id="aiBadge" class="badge muted hidden">AI</span>
+        <span id="testBadge" class="badge off hidden" data-t="testMode">टेस्ट मोड</span>
+      </div>
     </div>
-    <div class="badges">
-      <span id="netBadge" class="badge ok">ऑनलाइन</span>
-      <span id="syncBadge" class="badge warn hidden">सिंक बाकी: 0</span>
-      <span id="aiBadge" class="badge muted hidden">AI</span>
+    <div class="lang" role="group" aria-label="भाषा" data-t-label="language">
+      <span><svg class="ic"><use href="#i-repeat"/></svg><b data-t="language">भाषा</b></span>
+      <div><button id="lang-hi" lang="hi" aria-pressed="true">हिंदी</button><button id="lang-mr" lang="mr" aria-pressed="false">मराठी</button></div>
     </div>
   </header>
   <p id="syncNote" class="notice" role="status"></p>
+  <p id="voiceNote" class="notice" role="status"></p>
+
+  <!-- SIGN IN -->
+  <section id="auth">
+    <h2 data-t="authTitle">अपने खाते में आइए</h2>
+    <form id="authForm" class="card authform">
+      <div id="serverField" class="field hidden"><label for="authServer" data-t="serverAddress">सर्वर का पता</label><input id="authServer" type="url" inputmode="url" /></div>
+      <div id="signupFields" class="hidden">
+        <div class="field"><label for="authName" data-t="fullName">पूरा नाम</label><input id="authName" autocomplete="name" /></div>
+        <div class="field"><label for="authRole" data-t="role">भूमिका</label>
+          <select id="authRole"><option value="asha" data-t="roleAsha">आशा कार्यकर्ता</option><option value="anm" data-t="roleAnm">ANM</option><option value="officer" data-t="roleOfficer">ब्लॉक अधिकारी</option></select></div>
+        <div id="areaField" class="field"><label for="authArea" data-t="areaCode">क्षेत्र (उप-केंद्र) कोड</label><input id="authArea" placeholder="DEMO-1" /></div>
+        <div id="staffField" class="field hidden"><label for="authStaff" data-t="staffCode">स्टाफ़ कोड</label><input id="authStaff" type="password" autocomplete="off" /></div>
+      </div>
+      <div class="field"><label for="authPhone" data-t="phone">मोबाइल नंबर</label><input id="authPhone" type="tel" inputmode="numeric" maxlength="10" autocomplete="username" /></div>
+      <div class="field"><label for="authPassword" data-t="password">पासवर्ड</label><input id="authPassword" type="password" autocomplete="current-password" /></div>
+      <p id="authMsg" class="authmsg" role="status"></p>
+      <button id="loginSubmit" class="primary wide" data-t="login">लॉग इन</button>
+      <button id="signupSubmit" class="primary wide hidden" data-t="signup">खाता बनाएँ</button>
+      <button id="newAccount" type="button" class="linkbtn" data-t="newAccount">नया खाता बनाइए</button>
+      <button id="haveAccount" type="button" class="linkbtn hidden" data-t="haveAccount">पहले से खाता है</button>
+    </form>
+    <div id="demoBox">
+      <div id="demoRow">
+        <p class="demohead" data-t="demoAccounts">डेमो खाते से देखिए</p>
+        <div class="demobtns"><button id="demoAsha" data-t="roleAsha">आशा कार्यकर्ता</button><button id="demoAnm" data-t="roleAnm">ANM</button><button id="demoOfficer" data-t="roleOfficer">ब्लॉक अधिकारी</button></div>
+      </div>
+      <button id="guestBtn" class="linkbtn" data-t="tryWithout">बिना खाते के आज़माइए</button>
+    </div>
+  </section>
 
   <main id="scroll">
     <!-- HOME -->
     <section id="tab-home" class="panel">
       <div id="dangerBanner" class="danger hidden" role="alert">
         <svg class="ic big"><use href="#i-alert"/></svg>
-        <div><strong>खतरे का संकेत</strong><span id="dangerText"></span></div>
-        <a id="callAnm" class="callbtn" href="#"><svg class="ic"><use href="#i-phone"/></svg>ANM को कॉल</a>
+        <div><strong data-t="dangerTitle">खतरे का संकेत</strong><span id="dangerText"></span></div>
+        <a id="callAnm" class="callbtn" href="#"><svg class="ic"><use href="#i-phone"/></svg><span data-t="callAnm">ANM को कॉल</span></a>
       </div>
 
       <ol id="steps" class="steps hidden" aria-label="विज़िट के चरण">
-        <li>बोलें</li><li>अनुमति</li><li>जाँचें</li><li>सेव</li>
+        <li data-t="stepSpeak">बोलें</li><li data-t="stepConsent">अनुमति</li><li data-t="stepCheck">जाँचें</li><li data-t="stepSave">सेव</li>
       </ol>
 
       <div id="visitCard" class="card visit hidden">
-        <div class="cardhead"><h2>विज़िट रिकॉर्ड</h2><span id="confirmState" class="badge warn">पुष्टि बाकी</span></div>
+        <div class="cardhead"><h2 data-t="visitRecord">विज़िट रिकॉर्ड</h2><span id="confirmState" class="badge warn">पुष्टि बाकी</span></div>
         <dl id="visitFields"></dl>
       </div>
 
@@ -69,44 +103,56 @@
       </div>
 
       <div id="overview">
-        <div class="card summary">
-          <div class="hello"><div><h2>नमस्ते, <span id="workerName"></span></h2><p id="todayText"></p></div>
-            <button id="startBtn" class="listen"><svg class="ic"><use href="#i-repeat"/></svg>आज का काम सुनें</button></div>
-          <div class="stats"><div><span id="leftCount" class="amt">0</span><span class="lbl">विज़िट बाकी</span></div><div><span id="doneCount" class="amt ok-t">0</span><span class="lbl">आज पूरी</span></div></div>
-        </div>
+        <div class="hello"><h2><span data-t="hello">नमस्ते</span>, <span id="workerName"></span></h2><p id="todayText"></p></div>
+        <button id="startBtn" class="listen"><svg class="ic"><use href="#i-repeat"/></svg><span data-t="listenToday">आज का काम सुनें</span></button>
 
-        <div class="sectionhead"><h2>आज के घर</h2><span id="dueCount"></span></div>
+        <div class="sectionhead"><h2 data-t="todaysHomes">आज के घर</h2><span><b id="leftCount">0</b> <span data-t="left">बाकी</span> · <b id="doneCount">0</b> <span data-t="completed">पूरी</span></span></div>
         <ul id="dueList" class="due"></ul>
 
-        <p class="example"><b>ऐसे बोलिए</b>“रेखा देवी, आठ महीना, बीपी 120 बाय 80, आयरन की गोली दी, अगली विज़िट 15 दिसंबर”</p>
+        <details id="addBox" class="card fold">
+          <summary data-t="addFamily">+ नया परिवार जोड़ें</summary>
+          <form id="personForm">
+            <div class="field"><label for="pName" data-t="personName">नाम</label><input id="pName" /></div>
+            <div class="field"><label for="pType" data-t="work">काम</label>
+              <select id="pType"><option value="ANC" data-t="typeAnc">गर्भवती जाँच</option><option value="newborn" data-t="typeNewborn">नवजात भ्रमण</option><option value="vaccination" data-t="typeVaccine">टीकाकरण</option><option value="TB" data-t="typeTb">टीबी दवा</option></select></div>
+            <div class="field"><label for="pVillage" data-t="village">गाँव</label><input id="pVillage" /></div>
+            <div class="field"><label for="pMonth" data-t="pregnancyMonth">गर्भ का महीना (गर्भवती के लिए)</label><input id="pMonth" type="number" min="1" max="9" inputmode="numeric" /></div>
+            <div class="field"><label for="pBirth" data-t="birthDate">जन्म की तारीख (नवजात के लिए)</label><input id="pBirth" type="date" /></div>
+            <div class="field"><label for="pDue" data-t="nextDate">अगली विज़िट की तारीख</label><input id="pDue" type="date" /></div>
+            <button class="primary wide" data-t="saveFamily">परिवार जोड़ें</button>
+          </form>
+        </details>
+        <details class="fold">
+          <summary><span data-t="allFamilies">सभी परिवार</span> (<span id="peopleCount">0</span>)</summary>
+          <ul id="allPeople" class="due"></ul>
+        </details>
 
-        <p class="privacy"><svg class="ic"><use href="#i-lock"/></svg><span>यह ऐप आवाज़ सेव नहीं करता, लोकेशन नहीं लेता। आवाज़ पहचानने के लिए आवाज़ बाहर की सेवा (जैसे Google) को भेजी जा सकती है। रजिस्टर की जानकारी फ़ोन में सेव होती है और सर्वर पर सिंक होती है, जिसे ANM देख सकती हैं।
-          <span id="aiNote" class="hidden">बोला हुआ लिखा पाठ AI सेवा को भी भेजा जाता है।</span></span></p>
+        <p class="example"><b data-t="howToSay">ऐसे बोलिए</b><span data-t="example">“रेखा देवी, आठ महीना, बीपी 120 बाय 80, आयरन की गोली दी, अगली विज़िट 15 दिसंबर”</span></p>
+
+        <p class="privacy"><svg class="ic"><use href="#i-lock"/></svg><span><span data-t="privacy">यह ऐप आवाज़ सेव नहीं करता, लोकेशन नहीं लेता। आवाज़ पहचानने के लिए आवाज़ बाहर की सेवा (जैसे Google) को भेजी जा सकती है। रजिस्टर की जानकारी फ़ोन में सेव होती है और सर्वर पर सिंक होती है, जिसे ANM देख सकती हैं।</span>
+          <span id="aiNote" class="hidden" data-t="aiNote">बोला हुआ लिखा पाठ AI सेवा को भी भेजा जाता है।</span></span></p>
+
+        <details class="server">
+          <summary data-t="voiceSettings">आवाज़ सेटिंग</summary>
+          <label class="auto"><input type="checkbox" id="autoListen" /> <span data-t="autoListen">सवाल के बाद अपने आप सुनें</span></label>
+        </details>
+
+        <div class="account"><span id="accountName"></span><button id="signOut" class="ghost"></button></div>
       </div>
 
-      <details id="serverBox" class="server hidden">
-        <summary>सर्वर सेटिंग</summary>
-        <form id="serverForm">
-          <label for="serverUrl">सर्वर का पता</label>
-          <input id="serverUrl" type="url" inputmode="url" placeholder="https://..." />
-          <label for="serverKey">एक्सेस कोड</label>
-          <input id="serverKey" type="password" autocomplete="off" />
-          <button class="primary">सेव करें</button>
-        </form>
-      </details>
     </section>
 
     <!-- LEDGER -->
     <section id="tab-ledger" class="panel hidden">
       <div class="card earnings three">
-        <div><span class="lbl">कमाए</span><span id="lEarned" class="amt">₹0</span></div>
-        <div><span class="lbl">क्लेम किया</span><span id="lClaimed" class="amt">₹0</span></div>
-        <div><span class="lbl">मिला</span><span id="lPaid" class="amt ok-t">₹0</span></div>
+        <div><span class="lbl" data-t="earned">कमाए</span><span id="lEarned" class="amt">₹0</span></div>
+        <div><span class="lbl" data-t="claimedMoney">क्लेम किया</span><span id="lClaimed" class="amt">₹0</span></div>
+        <div><span class="lbl" data-t="received">मिला</span><span id="lPaid" class="amt ok-t">₹0</span></div>
       </div>
-      <button id="speakLedger" class="ghost wide"><svg class="ic"><use href="#i-repeat"/></svg>कमाई सुनें</button>
+      <button id="speakLedger" class="ghost wide"><svg class="ic"><use href="#i-repeat"/></svg><span data-t="hearEarnings">कमाई सुनें</span></button>
       <div class="card tablecard">
-        <table class="tbl">
-          <thead><tr><th>तारीख</th><th>नाम</th><th>काम</th><th>₹</th><th>स्थिति</th></tr></thead>
+        <table class="tbl ledger">
+          <thead><tr><th data-t="date">तारीख</th><th data-t="name">नाम</th><th data-t="work">काम</th><th>₹</th><th data-t="status">स्थिति</th></tr></thead>
           <tbody id="ledgerRows"></tbody>
         </table>
       </div>
@@ -114,20 +160,23 @@
 
     <!-- CLAIM -->
     <section id="tab-claim" class="panel hidden">
+      <button id="submitReport" class="primary wide" data-t="submitReport">इस महीने की रिपोर्ट ANM को भेजें</button>
+      <button id="downloadCsv" class="ghost wide" data-t="downloadCsv">CSV फ़ाइल निकालें / भेजें</button>
+      <div class="card"><h2 data-t="myReports">भेजी गई रिपोर्ट</h2><ul id="reportList" class="reports"></ul></div>
       <div class="card printable" id="claimSheet">
-        <h2>आशा प्रोत्साहन राशि क्लेम फॉर्म</h2>
-        <p>आशा: <b id="cWorker"></b> &nbsp; महीना: <b id="cMonth"></b></p>
+        <h2 data-t="claimTitle">आशा प्रोत्साहन राशि क्लेम फॉर्म</h2>
+        <p><span data-t="asha">आशा</span>: <b id="cWorker"></b> &nbsp; <span data-t="month">महीना</span>: <b id="cMonth"></b></p>
         <table class="tbl">
-          <thead><tr><th>#</th><th>तारीख</th><th>लाभार्थी</th><th>काम</th><th>राशि (₹)</th></tr></thead>
+          <thead><tr><th>#</th><th data-t="date">तारीख</th><th data-t="beneficiary">लाभार्थी</th><th data-t="work">काम</th><th data-t="amount">राशि (₹)</th></tr></thead>
           <tbody id="claimRows"></tbody>
-          <tfoot><tr><td colspan="4">कुल</td><td id="claimTotal">0</td></tr></tfoot>
+          <tfoot><tr><td colspan="4" data-t="total">कुल</td><td id="claimTotal">0</td></tr></tfoot>
         </table>
-        <p class="sign">ANM हस्ताक्षर: ____________ &nbsp; दिनांक: ________</p>
-        <p class="note">नमूना दरें (sample rates) - असली दरें राज्य के अनुसार config में बदलें।</p>
+        <p class="sign" data-t="signature">ANM हस्ताक्षर: ____________ &nbsp; दिनांक: ________</p>
+        <p class="note" data-t="ratesNote">नमूना दरें (sample rates) - असली दरें राज्य के अनुसार config में बदलें।</p>
       </div>
       <div class="row">
-        <button id="makeClaim" class="primary"><svg class="ic"><use href="#i-file"/></svg>क्लेम फॉर्म बनाओ</button>
-        <button id="printClaim" class="ghost"><svg class="ic"><use href="#i-print"/></svg>प्रिंट / PDF</button>
+        <button id="makeClaim" class="primary"><svg class="ic"><use href="#i-file"/></svg><span data-t="makeClaim">क्लेम फॉर्म बनाओ</span></button>
+        <button id="printClaim" class="ghost"><svg class="ic"><use href="#i-print"/></svg><span data-t="print">प्रिंट / PDF</span></button>
       </div>
     </section>
   </main>
@@ -138,32 +187,34 @@
     <div id="reply" class="bubble" aria-live="polite">विज़िट के बाद माइक दबाकर बोलिए।</div>
     <div id="choices" class="choices"></div>
     <details id="typeBox" class="typebox">
-      <summary>लिखकर भेजें</summary>
+      <summary data-t="typeInstead">लिखकर भेजें</summary>
       <form id="typeForm" class="row">
-        <input id="typeInput" aria-label="विज़िट लिखें" placeholder="Rekha Devi 8 mahina BP 120 by 80" />
-        <button class="primary">भेजें</button>
+        <input id="typeInput" aria-label="विज़िट लिखें" data-t-label="typeVisit" />
+        <button class="primary" data-t="send">भेजें</button>
       </form>
-      <details class="demo"><summary>डेमो वाक्य</summary><div id="samples" class="choices"></div></details>
+      <details class="demo"><summary data-t="demoLines">डेमो वाक्य</summary><div id="samples" class="choices"></div></details>
     </details>
     <div class="controls">
-      <button id="repeatBtn" class="round" aria-label="फिर सुनें"><svg class="ic"><use href="#i-repeat"/></svg><span>फिर सुनें</span></button>
-      <button id="micBtn" class="mic" aria-label="बोलने के लिए दबाएँ"><svg class="ic"><use href="#i-mic"/></svg></button>
-      <button id="typeBtn" class="round" aria-label="लिखकर भेजें"><svg class="ic"><use href="#i-keyboard"/></svg><span>लिखें</span></button>
+      <button id="repeatBtn" class="round" aria-label="फिर सुनें" data-t-label="repeat"><svg class="ic"><use href="#i-repeat"/></svg><span data-t="repeat">फिर सुनें</span></button>
+      <button id="micBtn" class="mic" aria-label="बोलने के लिए दबाएँ" data-t-label="pressToSpeak"><svg class="ic"><use href="#i-mic"/></svg></button>
+      <button id="typeBtn" class="round" aria-label="लिखकर भेजें" data-t-label="typeInstead"><svg class="ic"><use href="#i-keyboard"/></svg><span data-t="type">लिखें</span></button>
     </div>
-    <p class="hintrow"><span id="micHint" class="hint">दबाइए और बोलिए</span>
-      <label class="auto"><input type="checkbox" id="autoListen" /> सवाल के बाद अपने आप सुनें</label></p>
+    <p id="micHint" class="hint" role="status"></p>
   </div>
 
   <nav class="tabs">
-    <button class="tab active" data-tab="home"><svg class="ic"><use href="#i-home"/></svg>आज</button>
-    <button class="tab" data-tab="ledger"><svg class="ic"><use href="#i-wallet"/></svg>मेरी कमाई</button>
-    <button class="tab" data-tab="claim"><svg class="ic"><use href="#i-file"/></svg>क्लेम फॉर्म</button>
+    <button class="tab active" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span data-t="tabToday">आज</span></button>
+    <button class="tab" data-tab="ledger"><svg class="ic"><use href="#i-wallet"/></svg><span data-t="tabEarnings">मेरी कमाई</span></button>
+    <button class="tab" data-tab="claim"><svg class="ic"><use href="#i-file"/></svg><span data-t="tabClaim">क्लेम फॉर्म</span></button>
   </nav>
 
   <script src="native.js"></script>
   <script src="data.js"></script>
+  <script src="lang.js"></script>
   <script src="parser.js"></script>
   <script src="visits.js"></script>
+  <script src="csv.js"></script>
   <script src="app.js"></script>
+  <script src="account.js"></script>
 </body>
 </html>

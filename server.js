@@ -1,19 +1,28 @@
 // AshaVaani server
 // - Serves the voice-first web app from /public
+// - Accounts with three roles (ASHA, ANM, block officer), stored in SQLite
+// - Offline-first sync of families and visits, monthly reports with approval and payment, CSV export
 // - Optional AI extraction (/api/extract) if an LLM key is set; the app works fully without it
-// - Simple sync endpoint (/api/sync) that stores records in data/records.json
 
 const express = require("express");
-const crypto = require("crypto");
-const fs = require("fs");
 const path = require("path");
+const { openDatabase, clean } = require("./db");
+const CSV = require("./public/csv.js");
 
 const PORT = process.env.PORT || 3000;
-const LLM_API_KEY = process.env.LLM_API_KEY || "";
+// the placeholder from .env.example counts as "no key"
+const LLM_API_KEY = process.env.LLM_API_KEY === "your-key-here" ? "" : process.env.LLM_API_KEY || "";
 const LLM_BASE_URL = process.env.LLM_BASE_URL || "https://api.openai.com/v1";
 const LLM_MODEL = process.env.LLM_MODEL || "gpt-4o-mini";
-const SYNC_KEY = process.env.SYNC_KEY || "";
-const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "data", "records.json");
+const DB_FILE = process.env.DB_FILE || path.join(__dirname, "data", "ashavaani.db");
+// Demo logins are on unless DEMO_ACCOUNTS=0, so judges can try every role
+const DEMO = process.env.DEMO_ACCOUNTS !== "0";
+const DEMO_PASSWORD = "demo1234";
+// ANM and officer accounts need this code. With demo off and no code set, they cannot be created.
+const STAFF_CODE = process.env.STAFF_CODE || (DEMO ? "demo-staff" : "");
+
+const db = openDatabase(DB_FILE);
+if (DEMO) db.seedDemo(DEMO_PASSWORD);
 
 const app = express();
 app.disable("x-powered-by");
@@ -31,34 +40,39 @@ app.use((req, res, next) => {
 const APP_ORIGIN = "https://localhost";
 app.use("/api", (req, res, next) => {
   if (req.get("origin") !== APP_ORIGIN) return next();
-  res.set({ "Access-Control-Allow-Origin": APP_ORIGIN, "Access-Control-Allow-Headers": "Content-Type, X-Sync-Key", Vary: "Origin" });
+  res.set({ "Access-Control-Allow-Origin": APP_ORIGIN, "Access-Control-Allow-Headers": "Content-Type, Authorization", Vary: "Origin" });
   return req.method === "OPTIONS" ? res.sendStatus(204) : next();
 });
 
-// At most 60 API calls a minute from one address
-const hits = new Map();
-setInterval(() => hits.clear(), 60000).unref();
-app.use("/api", (req, res, next) => {
-  const n = (hits.get(req.ip) || 0) + 1;
-  hits.set(req.ip, n);
-  return n > 60 ? res.status(429).json({ error: "too_many_requests" }) : next();
-});
-
-// With SYNC_KEY set, data and AI endpoints need the same code in the X-Sync-Key header
-const digest = (v) => crypto.createHash("sha256").update(v).digest();
-function keyMatches(req) {
-  let given = "";
-  try { given = decodeURIComponent(req.get("x-sync-key") || ""); } catch { return false; }
-  return crypto.timingSafeEqual(digest(given), digest(SYNC_KEY));
+// Limits per address each minute: sign-in attempts are held much tighter than the rest
+function limit(max) {
+  const hits = new Map();
+  setInterval(() => hits.clear(), 60000).unref();
+  return (req, res, next) => {
+    const n = (hits.get(req.ip) || 0) + 1;
+    hits.set(req.ip, n);
+    return n > max ? res.status(429).json({ error: "too_many_requests" }) : next();
+  };
 }
-const requireKey = (req, res, next) => (!SYNC_KEY || keyMatches(req) ? next() : res.status(401).json({ error: "bad_key" }));
+app.use("/api", limit(300));
+const signInLimit = limit(30);
 
-app.use(express.json({ limit: "200kb" }));
+const token = (req) => (req.get("authorization") || "").replace(/^Bearer /, "");
+// requireUser("anm", "officer") lets only those roles through
+const requireUser = (...roles) => (req, res, next) => {
+  const user = token(req) && db.userForToken(token(req));
+  if (!user) return res.status(401).json({ error: "sign_in" });
+  if (roles.length && !roles.includes(user.role)) return res.status(403).json({ error: "not_allowed" });
+  req.user = user;
+  next();
+};
+
+app.use(express.json({ limit: "400kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 // Tells the browser which optional features are switched on.
 app.get("/api/config", (req, res) => {
-  res.json({ llmEnabled: Boolean(LLM_API_KEY), model: LLM_API_KEY ? LLM_MODEL : null });
+  res.json({ llmEnabled: Boolean(LLM_API_KEY), model: LLM_API_KEY ? LLM_MODEL : null, demo: DEMO });
 });
 
 app.get("/api/health", (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
@@ -67,7 +81,7 @@ const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").
 
 // Optional: ask an LLM to turn a transcript into register fields.
 // Without a key we return 501 and the browser keeps using its built-in parser.
-app.post("/api/extract", requireKey, async (req, res) => {
+app.post("/api/extract", requireUser(), async (req, res) => {
   if (!LLM_API_KEY) {
     return res.status(501).json({ error: "key not set", message: "LLM_API_KEY not set - using built-in parser" });
   }
@@ -76,7 +90,7 @@ app.post("/api/extract", requireKey, async (req, res) => {
     return res.status(400).json({ error: "transcript required" });
   }
   const system =
-    "You convert an ASHA health worker's spoken visit note (Hindi, Bhojpuri, Maithili or English, often mixed, " +
+    "You convert an ASHA health worker's spoken visit note (Hindi, Marathi, Bhojpuri, Maithili or English, often mixed, " +
     "Devanagari or Roman script) into JSON. Return ONLY JSON with keys: beneficiary_name (choose from the list or null), " +
     "visit_type (ANC|newborn|vaccination|TB|null), pregnancy_month (1-9 or null), bp_systolic, bp_diastolic (numbers or null), " +
     "medicines (array of: IFA, calcium, TB_dose, ORS, vaccine), danger_signs (array of short English strings), " +
@@ -107,81 +121,71 @@ app.post("/api/extract", requireKey, async (req, res) => {
   }
 });
 
-// Offline-first sync: the browser always saves locally first, then sends records here when online.
-// A missing file means no records yet. A damaged file is an error: never overwrite it.
-function readStore() {
-  let text;
-  try {
-    text = fs.readFileSync(DATA_FILE, "utf8");
-  } catch (err) {
-    if (err.code === "ENOENT") return { records: [] };
-    throw err;
-  }
-  const store = JSON.parse(text);
-  if (!Array.isArray(store.records)) throw new Error("records file has no records list");
-  return store;
-}
-// Copies only known fields with expected types. Returns null for anything else.
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const oneOf = (v, list) => (list.includes(v) ? v : null);
-const num = (v) => (Number.isFinite(v) ? v : null);
-const date = (v) => (typeof v === "string" && ISO_DATE.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v) ? v : null);
-const words = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && /^[\w /]{1,40}$/.test(x)).slice(0, 10) : []);
-const answers = (v) => Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {})
-  .filter(([k, a]) => /^[a-z_]{1,30}$/.test(k) && (a === "yes" || a === "no")).slice(0, 60));
-const shortId = (v, max) => (typeof v === "string" && v.length <= max && /^[a-z0-9]+$/i.test(v) ? v : null);
-function cleanRecord(r) {
-  if (!r || typeof r !== "object") return null;
-  const id = shortId(r.id, 40), beneficiaryId = shortId(r.beneficiaryId, 20);
-  const visit_type = oneOf(r.visit_type, ["ANC", "newborn", "vaccination", "TB"]);
-  const status = oneOf(r.status, ["pending", "claimed", "paid"]);
-  const amount = num(r.amount);
-  if (!id || !beneficiaryId || !visit_type || !status || !date(r.date) || amount === null || amount < 0 || amount > 100000) return null;
-  const f = r.fields && typeof r.fields === "object" ? r.fields : {};
-  return {
-    id, beneficiaryId, visit_type, status, amount, date: r.date,
-    deleted: r.deleted === true, updatedAt: num(r.updatedAt) || 0, consentDate: date(r.consentDate),
-    confirmedAt: typeof r.confirmedAt === "string" ? r.confirmedAt.slice(0, 30) : null,
-    // a deleted visit keeps no health details
-    fields: r.deleted === true ? {} : {
-      pregnancy_month: num(f.pregnancy_month), bp_systolic: num(f.bp_systolic), bp_diastolic: num(f.bp_diastolic),
-      medicines: words(f.medicines), danger: words(f.danger), next_visit_date: date(f.next_visit_date),
-      answers: answers(f.answers), hbnc_day: num(f.hbnc_day), hb: num(f.hb), weight: num(f.weight), temperature: num(f.temperature),
-    },
-  };
-}
+// ---------- Accounts ----------
+const signedIn = (user) => ({ token: db.startSession(user.id), user, anmPhone: user.role === "asha" ? db.anmFor(user.area)?.phone || "" : "" });
+const text = (v) => (typeof v === "string" ? v : "");
 
-app.post("/api/sync", requireKey, (req, res) => {
-  const incoming = Array.isArray(req.body?.records) ? req.body.records.slice(0, 500) : [];
-  const store = readStore();
-  const byId = new Map(store.records.map((r) => [r.id, r]));
-  let added = 0, updated = 0, rejected = 0;
-  const rejectedIds = [];
-  for (const raw of incoming) {
-    const rec = cleanRecord(raw);
-    if (!rec) { rejected++; if (typeof raw?.id === "string") rejectedIds.push(raw.id); continue; }
-    const old = byId.get(rec.id);
-    if (old && (old.updatedAt || 0) >= rec.updatedAt) continue;
-    if (old) updated++; else added++;
-    // Only structured fields are stored. No audio, no location.
-    byId.set(rec.id, { ...rec, syncedAt: new Date().toISOString() });
-  }
-  store.records = [...byId.values()];
-  try {
-    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    fs.writeFileSync(DATA_FILE + ".tmp", JSON.stringify(store, null, 2));
-    fs.renameSync(DATA_FILE + ".tmp", DATA_FILE);
-  } catch (err) {
-    return res.status(500).json({ error: "write_failed" });
-  }
-  res.json({ added, updated, rejected, rejectedIds, total: store.records.length });
+app.post("/api/signup", signInLimit, (req, res) => {
+  const b = req.body || {};
+  const role = ["asha", "anm", "officer"].includes(b.role) ? b.role : null;
+  const phone = text(b.phone).trim(), password = text(b.password), name = clean(b.name, 60);
+  const area = role === "officer" ? "BLOCK" : clean(b.area, 30).toUpperCase();
+  if (!role || !/^\d{10}$/.test(phone) || password.length < 6 || password.length > 100 || name.length < 2 || area.length < 2) return res.status(400).json({ error: "bad_input" });
+  if (role !== "asha" && (!STAFF_CODE || b.staffCode !== STAFF_CODE)) return res.status(403).json({ error: "bad_staff_code" });
+  const user = db.createUser({ phone, name, role, area, password });
+  return user ? res.status(201).json(signedIn(user)) : res.status(409).json({ error: "phone_taken" });
+});
+app.post("/api/login", signInLimit, (req, res) => {
+  const user = db.checkLogin(text(req.body?.phone).trim(), text(req.body?.password).slice(0, 100));
+  return user ? res.json(signedIn(user)) : res.status(401).json({ error: "bad_login" });
+});
+app.post("/api/logout", requireUser(), (req, res) => { db.endSession(token(req)); res.json({ ok: true }); });
+
+// ---------- ASHA: offline-first sync ----------
+// The phone saves locally first, then sends what changed and receives the server's copy. No audio, no location.
+const list = (v) => (Array.isArray(v) ? v.slice(0, 500) : []);
+app.post("/api/sync", requireUser("asha"), (req, res) => {
+  const result = db.sync(req.user.id, list(req.body?.people), list(req.body?.records));
+  res.json({ ...result, anmPhone: db.anmFor(req.user.area)?.phone || "" });
 });
 
-// ANM dashboard. Reading health records always needs a key, so it is off until SYNC_KEY is set.
-app.get("/api/records", (req, res) => {
-  if (!SYNC_KEY) return res.status(501).json({ error: "dashboard_off", message: "Set SYNC_KEY to use the dashboard" });
-  if (!keyMatches(req)) return res.status(401).json({ error: "bad_key" });
-  res.json({ records: readStore().records.filter((r) => !r.deleted) });
+// ---------- Monthly reports ----------
+const month = (v) => (typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null);
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+const idOf = (v) => (/^\d{1,9}$/.test(v) ? Number(v) : 0);
+
+app.post("/api/reports", requireUser("asha"), (req, res) => {
+  const m = month(req.body?.month);
+  if (!m) return res.status(400).json({ error: "bad_input" });
+  const report = db.submitReport(req.user.id, m);
+  return report ? res.status(201).json({ report }) : res.status(409).json({ error: "nothing_to_submit" });
+});
+app.get("/api/reports", requireUser(), (req, res) => res.json({ reports: db.reportsFor(req.user) }));
+app.get("/api/reports/:id", requireUser(), (req, res) => {
+  const report = idOf(req.params.id) && db.reportsFor(req.user, idOf(req.params.id))[0];
+  return report ? res.json({ report, rows: db.register(req.user, { reportId: report.id }) }) : res.status(404).json({ error: "not_found" });
+});
+app.post("/api/reports/:id/action", requireUser("anm", "officer"), (req, res) => {
+  const id = idOf(req.params.id);
+  if (!id) return res.status(404).json({ error: "not_found" });
+  const out = db.actOnReport(req.user, id, text(req.body?.action), req.body?.remark);
+  return out.error ? res.status(out.status).json({ error: out.error }) : res.json(out);
+});
+
+// ---------- Supervisors ----------
+app.get("/api/overview", requireUser("anm", "officer"), (req, res) => {
+  const m = month(req.query.month) || thisMonth();
+  res.json({ user: req.user, month: m, ashas: db.ashasFor(req.user), reports: db.reportsFor(req.user), danger: db.dangerFor(req.user, m) });
+});
+
+// The deliverable: a register file for the month, or for one report
+app.get("/api/export.csv", requireUser(), (req, res) => {
+  const reportId = req.query.report ? idOf(req.query.report) : null;
+  if (reportId === 0 || (req.query.month && !month(req.query.month))) return res.status(400).json({ error: "bad_input" });
+  if (reportId && !db.reportsFor(req.user, reportId)[0]) return res.status(404).json({ error: "not_found" });
+  const rows = db.register(req.user, { reportId, month: month(req.query.month) });
+  res.type("text/csv; charset=utf-8").attachment(reportId ? `ashavaani-report-${reportId}.csv` : `ashavaani-${month(req.query.month) || "all"}.csv`);
+  res.send(CSV.build(rows.map((r) => CSV.row(r.visit, r.person, r.asha))));
 });
 
 // Errors are logged here and never sent to the caller in detail
@@ -193,6 +197,6 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`AshaVaani running on http://localhost:${PORT}`);
-  if (!SYNC_KEY) console.log("WARNING: SYNC_KEY not set - /api/sync accepts anyone. Set it before putting this online.");
-  console.log(LLM_API_KEY ? `AI extraction ON (${LLM_MODEL})` : "AI key not set - built-in Hindi/Hinglish parser in use");
+  if (DEMO) console.log(`Demo logins ON (9000000001 ASHA, 9000000002 ANM, 9000000003 officer; password ${DEMO_PASSWORD}). Set DEMO_ACCOUNTS=0 before real use.`);
+  console.log(LLM_API_KEY ? `AI extraction ON (${LLM_MODEL})` : "AI key not set - built-in Hindi, Hinglish and Marathi parser in use");
 });

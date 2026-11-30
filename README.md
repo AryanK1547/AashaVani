@@ -10,14 +10,14 @@ the same visit into government apps and a monthly claim form. Missing or mismatc
 rejected, and pay arrives months late. Most ASHAs type slowly, work in Hindi/Bhojpuri/Maithili, and use cheap phones.
 
 ## What the prototype does (one core flow, end to end)
-1. **Morning briefing** - "शुरू करें" speaks today's due visits.
+1. **Morning briefing** - "आज का काम सुनें" speaks today's due visits.
 2. **Record a visit by voice** - tap the mic and say e.g.
    *"रेखा देवी, आठ महीना, बीपी 120 बाय 80, आयरन की गोली दी, अगली विज़िट 15 दिसंबर"*.
    The app extracts: beneficiary, visit type, pregnancy month, BP, medicines, danger signs, next visit date.
    Before a beneficiary's first record, the app asks the ASHA to get their spoken permission.
 3. **Read-back and confirm** - the app speaks the entry back. Say "हाँ" to save, or "नहीं, बीपी 130 बाय 85 था"
    to fix only that field.
-4. **Earnings update** - "विज़िट जुड़ गई। इस महीने ₹945 कमाए, ₹630 का क्लेम बाकी है।"
+4. **Earnings update** - "विज़िट जुड़ गई। रेखा देवी की अगली विज़िट 15 दिसंबर।"; earnings are on their own tab.
 5. **Voice questions** - "मेरा पैसा कितना बना?", "कल किसके घर जाना है?"
 6. **Monthly claim form** - "क्लेम फॉर्म बनाओ" builds a printable claim sheet for the ANM to sign.
 
@@ -43,32 +43,51 @@ rejected, and pay arrives months late. Most ASHAs type slowly, work in Hindi/Bho
 Privacy: the app stores no audio and collects no location. The browser's speech service may receive audio.
 Records sync to the server. See [docs/PRIVACY.md](docs/PRIVACY.md).
 
-**ANM dashboard** (`/dashboard.html`): danger signs and claims awaiting signature, from synced visits.
-It needs `SYNC_KEY`.
+## Roles: from a spoken visit to payment
+| Role | What they do |
+|---|---|
+| **ASHA** | Signs up, adds her families, records visits by voice (works offline), sends the monthly report by button or by saying "रिपोर्ट भेजो" / "अहवाल पाठवा", downloads or shares the CSV |
+| **ANM** | Sees the ASHAs of her area, danger signs as soon as they sync, and submitted reports; approves, or returns with a reason |
+| **Block officer** | Sees all reports, records payment on approved ones, downloads the CSV |
+
+The status (with ANM, returned, approved, paid) comes back to the ASHA's phone at the next sync. A submitted visit
+can no longer be changed from the phone, amounts are set by the server, and only the officer can mark money as paid.
 
 ## Run it (one command)
 ```bash
 docker compose up --build
 ```
-Open **http://localhost:3000** in **Google Chrome** (Chrome's speech recognition supports Hindi, `hi-IN`).
-Allow microphone access. No API keys and no `.env` file are needed.
+Open **http://localhost:3000** in **Google Chrome** (Chrome's speech recognition supports Hindi `hi-IN` and Marathi
+`mr-IN`) and allow the microphone. No API keys and no `.env` file are needed.
 
-**Access code (set it before putting the app online):** start with `SYNC_KEY=your-long-code`, then open
-the app once as `/#key=your-long-code` on the ASHA's phone. Enter the same code on the dashboard.
-Without it, anyone who can reach the server can sync records and use AI extraction.
-Offline use and the microphone need `localhost` or HTTPS.
+### Demo logins
+Buttons on the first screen sign you in. Password for all: `demo1234`.
 
-Without Docker:
+| Role | Mobile number |
+|---|---|
+| ASHA | 9000000001 |
+| ANM | 9000000002 |
+| Block officer | 9000000003 |
+
+**Try the whole flow:** sign in as ASHA, record a visit, open the claim tab and send the report; sign out and sign in
+as ANM to approve it; then as block officer to record payment. New ANM and officer accounts need the staff code
+`demo-staff`.
+
+Before real use set `DEMO_ACCOUNTS=0` and a long `STAFF_CODE`, serve over HTTPS, and remove any demo accounts
+already in the database.
+
+Without Docker (Node 22.13 or newer):
 ```bash
 npm install
 npm start      # http://localhost:3000
-npm test       # parser checks on Hindi/Hinglish sentences, plus conversation and server checks
+npm test       # parser checks on Hindi, Hinglish and Marathi, plus conversation, role and server checks
 ```
 
 ### Optional AI extraction
-The built-in parser handles the full flow with no key. If you set `LLM_API_KEY` (see `.env.example`;
-any OpenAI-compatible API), the server also asks an LLM to fill fields the parser missed.
-Without a key, `/api/extract` returns `"key not set"` and the badge shows *AI key not set*.
+The built-in parser handles the full flow with no key. If you set `LLM_API_KEY` (see `.env.example`; any
+OpenAI-compatible API), a signed-in ASHA's first sentence of a visit is also sent to an LLM, which fills only the
+fields the parser missed. Without a key, `/api/extract` returns `"key not set"`. Docker Compose reads `.env`; with
+`npm`, start using `node --env-file=.env server.js`.
 
 ## Install and test on a phone (USB)
 Switch on **USB debugging** (and on Xiaomi/Redmi also **Install via USB**), plug the phone in, then:
@@ -77,7 +96,14 @@ Switch on **USB debugging** (and on Xiaomi/Redmi also **Install via USB**), plug
 npm run phone          # build, install, test
 npm run phone:watch    # repeat every time the phone is plugged in
 ```
-The test runs on sample data, saves the app's own data first and puts it back. It does not test speaking.
+The test runs in a separate test mode with sample data, so the app's real records are not read or changed.
+It does not test speaking.
+
+## Spoken language
+The **हिंदी / मराठी** switch at the top changes the whole screen, what the app says and the language it listens
+in (`hi-IN` or `mr-IN`), on the ASHA screen and the ANM dashboard. The phone or browser needs a Marathi
+text-to-speech voice to read replies aloud. All wording is in `public/lang.js`; the Marathi wording and
+Marathi danger phrases need review by a Marathi-speaking health worker.
 
 ## Guided visits
 Tap a woman on the home screen, or speak a visit. Pregnancy and newborn visits open a checklist where each
@@ -96,31 +122,37 @@ cd android && ./gradlew assembleDebug     # APK: android/app/build/outputs/apk/d
 ```
 Install with `adb install -r <apk>`, or copy the APK to the phone and open it.
 
-To sync with a server, open **सर्वर सेटिंग** at the bottom of the home screen and enter its `https://` address
-and access code. For a computer on the USB cable: run `adb reverse tcp:3000 tcp:3000` and enter
-`http://localhost:3000`. Offline Hindi speech depends on the phone having the Hindi speech pack.
+To sign in from the phone, give the server's `https://` address on the first screen. For a computer on the USB
+cable: run `adb reverse tcp:3000 tcp:3000` and use `http://localhost:3000`. "खात्याशिवाय वापरून पहा" / "बिना खाते के आज़माइए" runs the app
+on sample data without a server. Offline speech depends on the phone having the language's speech pack.
 
 This is a debug build for demos, not a Play Store release.
 
 ## How it works
 | Part | Tool | Why |
 |---|---|---|
-| Speech to text | Browser **Web Speech API** (`SpeechRecognition`, `lang = "hi-IN"`) | Free, no key, works on Android Chrome |
-| Understanding | `public/parser.js` - rule-based Hindi/Hinglish parser | Works offline, no key, predictable for numbers and dates |
-| Talking back | Browser **SpeechSynthesis** (`hi-IN` voice) | Free, no key; every reply is also shown as text |
-| Storage | `localStorage` on the phone + `/api/sync` to the server | Offline-first: the visit is never lost |
-| Server | Node.js + **Express** | Serves the app, sync endpoint, optional AI endpoint |
+| Speech to text | Browser **Web Speech API** (`SpeechRecognition`, `hi-IN` or `mr-IN`) | Free, no key, works on Android Chrome |
+| Understanding | `public/parser.js` - rule-based Hindi, Hinglish and Marathi parser | Works offline, no key, predictable for numbers and dates |
+| Talking back | Browser **SpeechSynthesis** (`hi-IN` or `mr-IN` voice) | Free, no key; every reply is also shown as text |
+| Storage | `localStorage` on the phone + **SQLite** on the server (built into Node) | Offline-first: the visit is never lost |
+| Accounts | Mobile number and password (scrypt), session tokens, three roles | Each role sees only its own data |
+| Server | Node.js + **Express** | Serves the app, sync, reports, CSV export, optional AI endpoint |
 | Packaging | **Docker** + `docker-compose.yml` | Judges start it with one command on port 3000 |
 
 ```
 public/
-  index.html   screens: Today, My earnings, Claim form
-  app.js       voice loop + conversation state machine + ledger + claim
-  parser.js    Hindi/Hinglish -> structured fields, checks, intents
-  data.js      seed beneficiaries and SAMPLE incentive rates
-  dashboard.*  ANM view of synced visits
+  index.html   sign-in, today, families, earnings, claim and report
+  app.js       voice loop, conversation state machine, offline sync, reports
+  account.js   sign in and sign up
+  parser.js    Hindi, Hinglish and Marathi -> structured fields, checks, intents
+  lang.js      all Hindi and Marathi wording
+  visits.js    pregnancy and newborn checklists
+  csv.js       register export, used by app and server
+  data.js      sample families and SAMPLE incentive rates
+  dashboard.*  ANM and block officer screen
   sw.js        offline cache (with manifest.json, icon.svg)
-server.js      Express server: static app, /api/config, /api/extract, /api/sync
+server.js      Express: static app, accounts, sync, reports, export
+db.js          SQLite tables, validation, role limits
 test/          parser.test.js, flow.test.js
 docs/          privacy note, session log
 ```

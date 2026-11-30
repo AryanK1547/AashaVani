@@ -4,6 +4,7 @@ node_modules
 .env
 .git
 data/records.json*
+data/*.db*
 reports
 research_notes
 test-results

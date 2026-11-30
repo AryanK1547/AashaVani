@@ -11,7 +11,7 @@
     "test": "node test/parser.test.js && node test/flow.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "license": "MIT",
   "dependencies": {

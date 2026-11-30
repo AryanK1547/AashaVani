@@ -10,48 +10,68 @@
 <body>
   <header class="top">
     <div class="brand">
-      <h1>ANM डैशबोर्ड <span class="sub">ANM / Supervisor</span></h1>
-      <p class="tag">सिंक हुई विज़िट, खतरे के संकेत और क्लेम</p>
+      <h1><span data-t="dashTitle">ANM डैशबोर्ड</span> <span id="who" class="sub"></span></h1>
+      <p class="tag" data-t="dashTag">सिंक हुई विज़िट, खतरे के संकेत और क्लेम</p>
     </div>
+    <div class="lang"><div><button id="lang-hi" lang="hi" type="button">हिंदी</button><button id="lang-mr" lang="mr" type="button">मराठी</button></div></div>
   </header>
 
   <main>
-    <form id="keyForm" class="card dashform">
-      <label for="keyInput">एक्सेस कोड (access code)</label>
-      <div class="row">
-        <input id="keyInput" type="password" autocomplete="off" />
-        <button class="primary">देखें</button>
-      </div>
+    <form id="loginForm" class="card dashform hidden">
+      <label for="phone" data-t="phone">मोबाइल नंबर</label>
+      <input id="phone" type="tel" inputmode="numeric" maxlength="10" autocomplete="username" />
+      <label for="password" data-t="password">पासवर्ड</label>
+      <input id="password" type="password" autocomplete="current-password" />
+      <div class="row"><button class="primary" data-t="login">लॉग इन</button></div>
+      <p><a href="index.html" data-t="openApp">आशा स्क्रीन खोलें</a></p>
     </form>
     <p id="msg" class="hint" role="status"></p>
 
     <div id="board" class="hidden">
+      <div class="toolbar">
+        <input id="month" type="month" aria-label="month" />
+        <button id="refresh" class="ghost" data-t="refresh">ताज़ा करें</button>
+        <button id="exportAll" class="primary" data-t="allCsv">महीने की CSV</button>
+        <button id="logout" class="ghost" data-t="signOut">लॉग आउट</button>
+      </div>
+
       <div class="tiles">
-        <div class="card tile"><span class="lbl">इस महीने विज़िट</span><span id="tVisits" class="amt"></span></div>
-        <div class="card tile"><span class="lbl">खतरे वाली विज़िट</span><span id="tDanger" class="amt"></span></div>
-        <div class="card tile"><span class="lbl">मंज़ूरी बाकी</span><span id="tClaimed" class="amt"></span></div>
-        <div class="card tile"><span class="lbl">भुगतान हुआ</span><span id="tPaid" class="amt"></span></div>
+        <div class="card tile"><span class="lbl" data-t="ashaWorkers">आशा कार्यकर्ता</span><span id="tAshas" class="amt"></span></div>
+        <div class="card tile"><span class="lbl" data-t="dangerVisits">खतरे वाली विज़िट</span><span id="tDanger" class="amt"></span></div>
+        <div class="card tile"><span class="lbl" data-t="toApprove">मंज़ूरी बाकी</span><span id="tWaiting" class="amt"></span></div>
+        <div class="card tile"><span class="lbl" data-t="paidOut">भुगतान हुआ</span><span id="tPaid" class="amt"></span></div>
       </div>
 
       <div class="card">
-        <h3>खतरे के संकेत</h3>
-        <table class="tbl">
-          <thead><tr><th>तारीख</th><th>नाम</th><th>संकेत</th><th>बीपी</th></tr></thead>
-          <tbody id="dangerRows"></tbody>
-        </table>
+        <h3 data-t="dangerSigns">खतरे के संकेत</h3>
+        <div class="tablecard">
+          <table class="tbl">
+            <thead><tr><th data-t="date">तारीख</th><th data-t="name">नाम</th><th data-t="asha">आशा</th><th data-t="sign">संकेत</th><th data-t="bp">बीपी</th></tr></thead>
+            <tbody id="dangerRows"></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="card">
-        <h3>क्लेम, मंज़ूरी बाकी</h3>
-        <table class="tbl">
-          <thead><tr><th>तारीख</th><th>नाम</th><th>काम</th><th>₹</th><th>अनुमति</th></tr></thead>
-          <tbody id="claimRows"></tbody>
-        </table>
+        <h3 data-t="reports">रिपोर्ट</h3>
+        <ul id="reportList" class="reports"></ul>
+      </div>
+
+      <div id="detail" class="card hidden">
+        <h3 id="detailTitle"></h3>
+        <div class="tablecard">
+          <table class="tbl">
+            <thead><tr><th data-t="date">तारीख</th><th data-t="beneficiary">लाभार्थी</th><th data-t="work">काम</th><th data-t="sign">संकेत</th><th>₹</th><th data-t="consent">अनुमति</th></tr></thead>
+            <tbody id="detailRows"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </main>
 
+  <script src="native.js"></script>
   <script src="data.js"></script>
+  <script src="lang.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>
