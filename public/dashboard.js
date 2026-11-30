@@ -66,12 +66,16 @@
 
     const list = $("reportList");
     list.textContent = "";
-    for (const r of reports) {
+    const shown = reports.filter((r) => r.month === board.month || r.status === "submitted" || r.status === "approved");
+    $("waitLabel").textContent = T().ui[user.role === "anm" ? "toApprove" : "toPay"];
+    $("roleHint").textContent = user.role === "officer" && !reports.some((r) => r.status === "approved") ? T().ui.officerHint : "";
+    for (const r of shown) {
       const item = el("li", null, "report"), info = el("div"), actions = el("div", null, "actions-row");
       info.appendChild(el("b", `${T().ui.reportNo} ${r.id}: ${r.asha.name} (${r.asha.area})`));
       info.appendChild(el("small", `${r.month}, ${r.visits} ${T().ui.visitsWord}, ${rupee(r.total)}, ${shortDate(r.submittedAt)}${r.remark ? ". " + r.remark : ""}`));
       info.appendChild(el("span", T().reportStatus[r.status], "st " + r.status));
-      actions.appendChild(button(T().ui.details, "ghost", () => showDetail(r.id)));
+      // a returned report holds no visits: they went back to the ASHA
+      if (r.status !== "returned") actions.appendChild(button(T().ui.details, "ghost", () => showDetail(r.id)));
       if (r.status !== "returned") actions.appendChild(button(T().ui.reportCsv, "ghost", () => download(`report=${r.id}`, `ashavaani-report-${r.id}.csv`)));
       if (user.role === "anm" && r.status === "submitted") {
         actions.appendChild(button(T().ui.approve, "primary", () => act(r.id, "approve")));
@@ -80,7 +84,7 @@
       if (user.role === "officer" && r.status === "approved") actions.appendChild(button(T().ui.markReportPaid, "primary", () => act(r.id, "pay")));
       item.appendChild(info); item.appendChild(actions); list.appendChild(item);
     }
-    if (!reports.length) list.appendChild(el("li", T().ui.noReportsYet));
+    if (!shown.length) list.appendChild(el("li", T().ui.noReportsYet));
     renderDetail();
   }
 
@@ -115,13 +119,16 @@
     if (!session) return showLogin();
     tell("loading");
     const r = await api(`/api/overview?month=${$("month").value}`);
-    if (!r.ok) { if (r.status === 403) { signOut(); tell("ashaUseApp"); } else if (r.status !== 401) tell("noServer"); return; }
+    if (r.status === 403 || r.status === 401) return signOut();
+    // the buttons stay on screen, so she can try again or sign out
+    if (!r.ok) { $("board").classList.remove("hidden"); return tell("noServer"); }
     board = r.data; $("month").value = board.month; open = null;
     $("loginForm").classList.add("hidden"); $("board").classList.remove("hidden");
     tell(""); render();
   }
   function showLogin() { $("board").classList.add("hidden"); $("loginForm").classList.remove("hidden"); $("who").textContent = ""; }
-  function signOut() { session = null; board = null; write("asha_staff", null); showLogin(); }
+  // the first screen has the sign-in form, the demo buttons and the app's server address
+  function signOut() { session = null; board = null; write("asha_staff", null); location.replace("index.html"); }
 
   function showLang(code) {
     lang = code; write("asha_lang", code);
@@ -139,7 +146,7 @@
     if (r.data.user.role === "asha") return tell("ashaUseApp");
     session = r.data; write("asha_staff", session); $("password").value = ""; load();
   };
-  $("logout").onclick = async () => { await api("/api/logout", {}); signOut(); tell(""); };
+  $("logout").onclick = async () => { await api("/api/logout", {}); signOut(); };
   $("refresh").onclick = load;
   $("month").onchange = load;
   $("exportAll").onclick = () => download(`month=${$("month").value}`, `ashavaani-${$("month").value}.csv`);

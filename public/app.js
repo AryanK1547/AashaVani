@@ -849,7 +849,10 @@
 
   function signIn(data) {
     device.set("session", data); device.set("guest", false);
-    if (data.user.role === "asha") return location.reload();
+    if (data.user.role === "asha") {
+      try { localStorage.removeItem("asha_staff"); } catch { /* nothing kept */ }
+      return location.reload();
+    }
     // supervisors work on the dashboard
     try { localStorage.setItem("asha_staff", JSON.stringify(data)); } catch { /* sign in again there */ }
     device.set("session", null);
@@ -965,6 +968,10 @@
   showLang(); $("reply").textContent = T().idle; checkVoice();
   document.body.classList.toggle("signedout", !user && !device.get("guest", false));
   window.AshaApp = { T, api, setServer, signIn, signOut, guest, addPerson, sync };
+  // an ANM or officer who is still signed in goes back to the dashboard when the app is opened again
+  let staff = null;
+  try { staff = JSON.parse(localStorage.getItem("asha_staff")); } catch { /* not signed in */ }
+  if (!user && !device.get("guest", false) && staff) return location.replace("dashboard.html");
   if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = checkVoice;
   persist(); renderAll(); updateNet(); sync();
 })();

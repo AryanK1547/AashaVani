@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AshaVaani - ANM डैशबोर्ड</title>
+  <title>AshaVaani - डैशबोर्ड</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="icon" href="icon.svg" />
 </head>
 <body>
   <header class="top">
     <div class="brand">
-      <h1><span data-t="dashTitle">ANM डैशबोर्ड</span> <span id="who" class="sub"></span></h1>
+      <h1><span data-t="dashTitle">डैशबोर्ड</span> <span id="who" class="sub"></span></h1>
       <p class="tag" data-t="dashTag">सिंक हुई विज़िट, खतरे के संकेत और क्लेम</p>
     </div>
     <div class="lang"><div><button id="lang-hi" lang="hi" type="button">हिंदी</button><button id="lang-mr" lang="mr" type="button">मराठी</button></div></div>
@@ -38,7 +38,7 @@
       <div class="tiles">
         <div class="card tile"><span class="lbl" data-t="ashaWorkers">आशा कार्यकर्ता</span><span id="tAshas" class="amt"></span></div>
         <div class="card tile"><span class="lbl" data-t="dangerVisits">खतरे वाली विज़िट</span><span id="tDanger" class="amt"></span></div>
-        <div class="card tile"><span class="lbl" data-t="toApprove">मंज़ूरी बाकी</span><span id="tWaiting" class="amt"></span></div>
+        <div class="card tile"><span id="waitLabel" class="lbl" data-t="toApprove">मंज़ूरी बाकी</span><span id="tWaiting" class="amt"></span></div>
         <div class="card tile"><span class="lbl" data-t="paidOut">भुगतान हुआ</span><span id="tPaid" class="amt"></span></div>
       </div>
 
@@ -54,6 +54,7 @@
 
       <div class="card">
         <h3 data-t="reports">रिपोर्ट</h3>
+        <p id="roleHint" class="hint" role="status"></p>
         <ul id="reportList" class="reports"></ul>
       </div>
 
