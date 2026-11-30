@@ -1,6 +1,7 @@
 // AshaVaani app: voice loop, conversation state machine, ledger and claim form.
 (function () {
   const P = window.AshaParser;
+  const V = window.AshaVisits;
   const { RATES, BENEFICIARIES, WORKER, DANGER_HI, seedHistory } = window.ASHA_DATA;
   const $ = (id) => document.getElementById(id);
   const native = window.AshaNative || null; // set only inside the Android app
@@ -27,11 +28,12 @@
     due: store.get("due", null) || Object.fromEntries(BENEFICIARIES.map((b) => [b.id, addDays(b.dueOffset)])),
     doneToday: store.get("done_" + todayIso, []),
     consent: store.get("consent", {}), // beneficiary id -> date permission was given
-    mode: "idle", // idle | ask_name | ask_consent | ask_field | confirm_value | confirm | confirm_undo
+    born: store.get("born", null) || Object.fromEntries(BENEFICIARIES.filter((b) => b.bornDaysAgo != null).map((b) => [b.id, addDays(-b.bornDaysAgo)])),
+    mode: "idle", // idle | ask_name | ask_consent | ask_field | confirm_value | checklist | confirm | confirm_undo
     draft: null, pending: null, fails: 0, llm: false,
   };
   // true only if everything reached storage
-  const persist = () => [store.set("records", state.records), store.set("due", state.due), store.set("done_" + todayIso, state.doneToday), store.set("consent", state.consent)].every(Boolean);
+  const persist = () => [store.set("records", state.records), store.set("due", state.due), store.set("done_" + todayIso, state.doneToday), store.set("consent", state.consent), store.set("born", state.born)].every(Boolean);
   const live = () => state.records.filter((r) => !r.deleted); // deleted visits stay only so the server learns of it
   const byId = (id) => BENEFICIARIES.find((b) => b.id === id);
   const fmtDate = (isoStr) => { const d = new Date(isoStr + "T00:00:00"); return `${d.getDate()} ${HI_MONTHS[d.getMonth()]}`; };
@@ -70,13 +72,17 @@
   function stopSpeaking() { speechTurn++; if (native) native.stop(); else if ("speechSynthesis" in window) speechSynthesis.cancel(); }
 
   // Where the visit stands: 1 speak, 2 consent, 3 check, 4 saved
-  const STEP_OF = { ask_name: 1, ask_consent: 2, ask_field: 3, confirm_value: 3, confirm: 3 };
+  const STEP_OF = { ask_name: 1, ask_consent: 2, ask_field: 3, confirm_value: 3, checklist: 3, confirm: 3 };
+  let shownStep = 0;
   function showStep(done) {
     const step = done || (state.draft ? STEP_OF[state.mode] : 0);
     $("steps").classList.toggle("hidden", !step);
     $("overview").classList.toggle("hidden", Boolean(state.draft));
     Array.from($("steps").children).forEach((li, i) => { li.classList.toggle("now", i + 1 === step && !done); li.classList.toggle("past", i + 1 < step || Boolean(done)); });
-    if (step) $("scroll").scrollTop = 0;
+    $("checklist").classList.toggle("hidden", state.mode !== "checklist");
+    document.body.classList.toggle("visiting", state.mode === "checklist");
+    if (step && (step !== shownStep || done)) $("scroll").scrollTop = 0;
+    shownStep = step;
   }
   function setChoices(items) {
     const box = $("choices"); box.innerHTML = "";
@@ -153,6 +159,7 @@
       case "confirm_value": return answerImplausible(text, intent);
       case "confirm_undo": return intent === "yes" ? undoLast() : (state.mode = "idle", setChoices([]), say("ठीक है, कुछ नहीं हटाया।"));
       case "confirm": return answerConfirm(text, intent);
+      case "checklist": return answerChecklist(text, intent);
     }
 
     // idle: is this a visit note or a command?
@@ -204,10 +211,13 @@
     const issues = P.implausible(f, today);
     if (issues.length) return askImplausible(issues[0], warned);
     if (f.invalid_date) { f.invalid_date = false; return askField("next_visit_date", "ये तारीख कैलेंडर में नहीं है। "); }
+    const person = byId(f.beneficiary_id);
+    if (f.visit_type === "ANC" && f.pregnancy_month == null) f.pregnancy_month = person.pregnancyMonth ?? null; // editable on the checklist
     // 3. Anything required that is missing?
     const missing = P.missingFields(f);
     if (missing.length) return askField(missing[0]);
-    // 4. Read back for confirmation (with danger alert first if needed)
+    // 4. Pregnancy and newborn visits continue on the checklist; others are read back
+    if (V.VISITS[f.visit_type]) return openChecklist();
     showConfirm(changedKeys);
   }
 
@@ -239,6 +249,7 @@
   function dropDraft(keepDanger) {
     state.draft = null; state.mode = "idle"; setChoices([]); hideManual();
     $("visitCard").classList.add("hidden");
+    $("checklist").classList.add("hidden");
     if (!keepDanger) $("dangerBanner").classList.add("hidden");
     showStep();
   }
@@ -329,6 +340,141 @@
     state.draft.fields.bp_systolic = null; askField("bp", "ठीक है। ");
   }
 
+  // ---------- Guided checklist (pregnancy and newborn) ----------
+  const daysSince = (isoDate) => Math.round((new Date(todayIso) - new Date(isoDate)) / 86400000);
+  function birthDate(id) { const b = byId(id); return b.bornDaysAgo == null ? null : state.born[id]; }
+
+  function openChecklist() {
+    const d = state.draft, f = d.fields, type = f.visit_type;
+    const first = !d.answers;
+    if (first) {
+      const existing = sameToday(f);
+      const old = (existing && existing.fields) || {};
+      d.answers = { ...(old.answers || {}) };
+      for (const n of V.VISITS[type].numbers) if (f[n.id] == null && old[n.id] != null) f[n.id] = old[n.id];
+      d.answers = V.applyHeard(type, d.answers, f);
+      d.heard = [...f.danger_signs];
+      if (type === "newborn") {
+        const born = birthDate(f.beneficiary_id);
+        f.hbnc_day = old.hbnc_day || (born ? daysSince(born) : null);
+      }
+      d.cursor = null;
+    }
+    state.mode = "checklist";
+    const had = dangerList(f);
+    refreshChecklist();
+    const name = byId(f.beneficiary_id).name;
+    const warned = had.length || dangerList(f).length ? showDanger(f) : "";
+    say(`${warned}${sameToday(f) ? "आज की विज़िट पहले से दर्ज है, सेव करने पर बदल जाएगी। " : ""}${name}: जाँच के सवाल भरिए, या बोलिए।`);
+  }
+
+  const currentQuestion = () => {
+    const d = state.draft, list = V.items(d.fields.visit_type);
+    return list.find((q) => q.id === d.cursor) || list.find((q) => !d.answers[q.id]) || null;
+  };
+
+  function refreshChecklist() {
+    const d = state.draft, f = d.fields, visit = V.VISITS[f.visit_type];
+    f.danger_signs = V.dangerSigns(f.visit_type, d.answers, f, d.heard);
+    for (const q of V.items(f.visit_type)) {
+      if (!q.med) continue;
+      if (d.answers[q.id] === "yes" && !f.medicines.includes(q.med)) f.medicines.push(q.med);
+      if (d.answers[q.id] === "no") f.medicines = f.medicines.filter((m) => m !== q.med);
+    }
+    showDanger(f);
+    const current = currentQuestion();
+    const all = V.items(f.visit_type);
+    const done = all.filter((q) => d.answers[q.id]).length;
+    const option = (q, value, label) => `<button data-q="${q.id}" data-v="${value}" aria-pressed="${(d.answers[q.id] || "") === value}">${label}</button>`;
+    const row = (q) => {
+      const answer = d.answers[q.id];
+      const state_ = !answer ? "blank" : q.sign && answer === q.bad ? "alert" : "done";
+      return `<li class="q ${state_}${current && current.id === q.id ? " current" : ""}"><p>${q.text}</p><div class="opts">${option(q, "yes", "हाँ")}${option(q, "no", "नहीं")}${option(q, "", "नहीं पूछा")}</div></li>`;
+    };
+    const number = (n) => `<label>${n.label}<input type="number" inputmode="decimal" step="${n.step}" data-n="${n.id}" value="${f[n.id] ?? ""}"></label>`;
+    const days = visit.days ? `<div class="days"><span>कौन सा दिन?</span>${visit.days.map((n) => `<button data-day="${n}" aria-pressed="${f.hbnc_day === n}">${n}</button>`).join("")}</div>` : "";
+    $("checklist").innerHTML =
+      `<div class="visithead"><h2>${byId(f.beneficiary_id).name}</h2><p>${visit.title}${f.hbnc_day != null ? `, जन्म का दिन ${f.hbnc_day}` : ""}</p>
+        <div class="meter"><i style="width:${Math.round((done / all.length) * 100)}%"></i></div><small>${done} / ${all.length} सवाल भरे</small></div>${days}` +
+      visit.sections.map((s) => `<h3>${s.title}</h3><ul class="qlist">${s.items.map(row).join("")}</ul>`).join("") +
+      `<h3>माप</h3><div class="numbers">${visit.numbers.map(number).join("")}</div>
+       <p class="source">स्रोत: ${visit.source}। डेमो सूची, चिकित्सा जाँच बाकी।</p>
+       <div class="actions"><button class="ghost" data-act="cancel">रद्द करें</button><button class="primary" data-act="save">विज़िट सेव करें</button></div>`;
+  }
+
+  // One new danger sign is announced once, as soon as it is recorded
+  function changeAnswers(change) {
+    const f = state.draft.fields, before = dangerList(f);
+    change();
+    state.draft.gapsOk = false;
+    refreshChecklist();
+    const added = dangerList(f).filter((s) => !before.includes(s));
+    if (added.length) say(showDanger(f));
+    return added.length > 0;
+  }
+  function setAnswer(id, value) {
+    return changeAnswers(() => {
+      const d = state.draft;
+      if (value) d.answers[id] = value; else delete d.answers[id];
+      const q = V.items(d.fields.visit_type).find((x) => x.id === id);
+      if (q.sign) d.heard = d.heard.filter((s) => !q.heard.includes(s) && s !== q.sign); // a tapped answer replaces what was heard
+      d.cursor = null;
+    });
+  }
+  function setNumber(id, raw) {
+    const f = state.draft.fields, spec = V.VISITS[f.visit_type].numbers.find((n) => n.id === id);
+    const value = raw === "" ? null : Number(raw);
+    if (value != null && !(value >= spec.min && value <= spec.max)) { refreshChecklist(); return say(`${spec.label}: ${raw} सही नहीं लगता। दोबारा देखिए।`); }
+    changeAnswers(() => (f[id] = value));
+  }
+
+  const SKIP = /(नहीं पूछा|नही पूछा|पता नहीं|nahi pucha|nahi poocha|pata nahi|skip|आगे|aage)/;
+  function answerChecklist(text, intent) {
+    const d = state.draft, f = d.fields, t = P.normalize(text);
+    if (/(सेव|save)/.test(t)) return saveChecklist();
+    if (/(रद्द|radd|cancel)/.test(t)) { dropDraft(); return say("विज़िट रद्द कर दी।"); }
+    const q = currentQuestion();
+    if (SKIP.test(t)) {
+      const list = V.items(f.visit_type);
+      const next = q && list.slice(list.indexOf(q) + 1).find((x) => !d.answers[x.id]);
+      d.cursor = next ? next.id : null; refreshChecklist();
+      return say(next ? next.text : "आगे कोई सवाल नहीं।");
+    }
+    const { fields: ex, match } = P.extractVisit(text, BENEFICIARIES, today);
+    if (match.status === "matched" && match.id !== f.beneficiary_id) return say("पहले इस विज़िट को सेव या रद्द कीजिए।");
+    if (P.hasVisitData({ ...ex, visit_type: null })) {
+      if (ex.bp_systolic != null && P.implausible(ex, today).some((i) => i.field.startsWith("bp"))) return say("बीपी सही नहीं सुना। दोनों नंबर दोबारा बोलिए।");
+      const alerted = changeAnswers(() => {
+        d.answers = V.applyHeard(f.visit_type, d.answers, ex);
+        d.heard = [...d.heard.filter((s) => !ex.danger_denied.includes(s)), ...ex.danger_signs];
+        for (const k of ["pregnancy_month", "bp_systolic", "bp_diastolic", "next_visit_date"]) if (ex[k] != null) f[k] = ex[k];
+        f.medicines = [...new Set([...f.medicines, ...ex.medicines])].filter((m) => !ex.medicines_denied.includes(m));
+        d.cursor = null;
+      });
+      return alerted ? undefined : say("दर्ज कर लिया। स्क्रीन पर जाँच लीजिए।");
+    }
+    if (q && (intent === "yes" || intent === "no") && t.split(" ").length <= 3) {
+      if (!setAnswer(q.id, intent)) { const next = currentQuestion(); say(next ? next.text : "सब सवाल भर गए। “सेव करो” बोलिए।"); }
+      return;
+    }
+    say("“हाँ” या “नहीं” बोलिए, जो देखा वो बताइए, या “सेव करो” कहिए।");
+  }
+
+  function saveChecklist() {
+    if (state.mode !== "checklist") return;
+    const d = state.draft, f = d.fields;
+    if ((f.bp_systolic == null) !== (f.bp_diastolic == null)) return say("बीपी के दोनों नंबर भरिए, या दोनों खाली छोड़िए।");
+    const gaps = V.unaskedDanger(f.visit_type, d.answers);
+    if (gaps && !d.gapsOk) { d.gapsOk = true; return say(`खतरे के ${gaps} सवाल नहीं पूछे गए। फिर भी सेव करना हो तो दोबारा “सेव” कीजिए।`); }
+    if (f.visit_type === "newborn" && !f.next_visit_date) {
+      const born = birthDate(f.beneficiary_id), day = f.hbnc_day != null && V.nextDay(f.hbnc_day);
+      if (born && day) { const x = new Date(born + "T00:00:00"); x.setDate(x.getDate() + day); const due = P.iso(x); if (due > todayIso) f.next_visit_date = due; }
+    }
+    f.answers = d.answers;
+    state.mode = "confirm";
+    saveVisit();
+  }
+
   // ---------- Read back + confirm ----------
   function readback(f, keys) {
     const parts = [];
@@ -391,7 +537,7 @@
 
   function saveVisit() {
     if (!state.draft || state.mode !== "confirm") return;
-    const { invalid_date, medicines_denied, ...f } = state.draft.fields;
+    const { invalid_date, medicines_denied, danger_denied, ...f } = state.draft.fields;
     const details = {
       consentDate: state.consent[f.beneficiary_id], confirmedAt: new Date().toISOString(),
       fields: { ...f, danger: dangerList(f) }, // transcript and audio are NOT stored
@@ -410,9 +556,10 @@
     dropDraft();
     renderAll(); sync();
     voiceTurn = false;
-    const s = totals();
     if (!stored) return say("ध्यान दीजिए: फ़ोन में सेव नहीं हो पाया। ऐप बंद मत कीजिए, जगह खाली कीजिए या ANM को बताइए।");
-    say(`${existing ? "विज़िट बदल दी।" : "विज़िट जुड़ गई।"} इस महीने ${rupee(s.earned)} कमाए, ${rupee(s.pending)} का क्लेम बाकी है।`);
+    const refer = details.fields.danger.length ? " खतरे का संकेत है: ANM को बताइए और रेफ़र कीजिए।" : "";
+    say(`${existing ? "विज़िट बदल दी।" : "विज़िट जुड़ गई।"} ${byId(f.beneficiary_id).name} की अगली विज़िट ${f.next_visit_date ? "" : "लगभग "}${fmtDate(state.due[f.beneficiary_id])}।${refer}`);
+    if (refer) showDanger({ danger_signs: details.fields.danger.filter((x) => x !== "high BP"), bp_systolic: f.bp_systolic, bp_diastolic: f.bp_diastolic });
     showStep(4);
   }
 
@@ -553,13 +700,13 @@
   // ---------- Rendering ----------
   function renderAll() {
     const s = totals();
-    $("earned").textContent = rupee(s.earned); $("pending").textContent = rupee(s.pending);
+    $("doneCount").textContent = state.doneToday.length; $("leftCount").textContent = dueToday().length;
     $("lEarned").textContent = rupee(s.earned); $("lClaimed").textContent = rupee(s.claimed); $("lPaid").textContent = rupee(s.paid);
     const due = BENEFICIARIES.filter((b) => state.due[b.id] <= todayIso || state.doneToday.includes(b.id));
     $("dueCount").textContent = `(${dueToday().length} बाकी)`;
     $("dueList").innerHTML = due.map((b) => {
       const done = state.doneToday.includes(b.id);
-      return `<li class="${done ? "done" : ""}"><span class="avatar">${done ? "✓" : b.name.charAt(0)}</span><span class="who"><b>${b.name}</b><small>${b.note}</small></span><span class="st ${done ? "paid" : "pending"}">${done ? "हो गया" : "बाकी"}</span></li>`;
+      return `<li class="${done ? "done" : ""}"><button data-visit="${b.id}"><span class="avatar">${done ? "✓" : b.name.charAt(0)}</span><span class="who"><b>${b.name}</b><small>${b.note}</small></span><span class="st ${done ? "paid" : "pending"}">${done ? "हो गया" : "बाकी"}</span></button></li>`;
     }).join("") || "<li>आज कोई विज़िट नहीं</li>";
     $("ledgerRows").innerHTML = [...thisMonth()].reverse().map((r) =>
       `<tr><td>${fmtDate(r.date)}</td><td>${byId(r.beneficiaryId).name}</td><td>${TYPE_HI[r.visit_type]}</td><td>${r.amount}</td>
@@ -580,9 +727,31 @@
   }
 
   // ---------- Wiring ----------
+  function startVisit(id) {
+    if (state.draft) return;
+    voiceTurn = false;
+    const b = byId(id);
+    if (!V.VISITS[b.type]) return say(`${b.name}: ${b.note}। माइक दबाकर बताइए क्या किया।`);
+    const fields = { ...P.extractVisit("", [], today).fields, beneficiary_id: id, visit_type: b.type };
+    state.draft = { fields, match: { status: "matched", id } };
+    processDraft();
+  }
+  $("dueList").onclick = (e) => { const b = e.target.closest("[data-visit]"); if (b) startVisit(b.dataset.visit); };
+  $("checklist").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b || state.mode !== "checklist") return;
+    voiceTurn = false;
+    const { q, v, day, act } = b.dataset;
+    if (q) return setAnswer(q, v);
+    if (day) { state.draft.fields.hbnc_day = Number(day); return refreshChecklist(); }
+    if (act === "save") return saveChecklist();
+    if (act === "cancel") { dropDraft(); say("विज़िट रद्द कर दी।"); }
+  };
+  $("checklist").onchange = (e) => { if (state.mode === "checklist" && e.target.dataset.n) setNumber(e.target.dataset.n, e.target.value.trim()); };
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => switchTab(t.dataset.tab)));
   $("startBtn").onclick = () => { voiceTurn = false; briefing(); };
   $("workerName").textContent = WORKER.name;
+  $("todayText").textContent = fmtDate(todayIso);
   $("callAnm").href = "tel:" + WORKER.anmPhone;
   $("makeClaim").onclick = makeClaim;
   $("printClaim").onclick = () => (native ? native.print().catch(() => say("प्रिंट नहीं हो पाया।")) : window.print());

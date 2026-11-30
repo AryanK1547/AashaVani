@@ -31,14 +31,14 @@ function openPage(storage = {}) {
   const $ = (id) => (els[id] ||= el());
   const ctx = {
     console, setTimeout, clearTimeout, AbortController, URLSearchParams,
-    document: { getElementById: $, createElement: el, querySelectorAll: () => [] },
+    document: { getElementById: $, createElement: el, querySelectorAll: () => [], body: el() },
     localStorage: { getItem: (k) => storage[k] ?? null, setItem: (k, v) => (storage[k] = v) },
     navigator: { onLine: true }, location: { hash: "#key=" + KEY, pathname: "/" }, history: { replaceState() {} },
     fetch: (u, o) => fetch(BASE + u, o), addEventListener() {},
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  for (const f of ["native.js", "data.js", "parser.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, "public", f), "utf8"), ctx);
+  for (const f of ["native.js", "data.js", "parser.js", "visits.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, "public", f), "utf8"), ctx);
   const wait = () => new Promise((r) => setTimeout(r, 100));
   return {
     $, storage, wait,
@@ -68,24 +68,36 @@ async function check(name, fn) {
   const start = page.live().length;
   let saved;
 
-  await check("Consent, correction and save", async () => {
-    assert.match(await page.say("रेखा देवी आठ महीना बीपी 120 बाय 80 आयरन की गोली दी अगली विज़िट 15 दिसंबर"), /पूछिए/);
-    assert.match(await page.say("हाँ"), /सही है/);
-    await page.say("हाँ पर महीना सात है");
-    await page.say("नहीं आयरन की गोली नहीं दी");
-    assert.strictEqual(page.live().length, start);
-    await page.say("हाँ सही है");
-    saved = page.live().at(-1);
-    assert.strictEqual(page.live().length, start + 1);
-    assert.deepStrictEqual([saved.fields.pregnancy_month, saved.fields.medicines.length, Boolean(saved.consentDate)], [7, 0, true]);
-    assert.ok((await onServer()).some((r) => r.id === saved.id));
+  const tap = async (dataset) => { page.$("checklist").onclick({ target: { closest: () => ({ dataset }) } }); await page.wait(); return page.$("reply").textContent; };
+  const type = async (n, value) => { page.$("checklist").onchange({ target: { dataset: { n }, value } }); await page.wait(); return page.$("reply").textContent; };
+  const save = async () => { await page.say("सेव करो"); return page.say("सेव करो"); };
+
+  await check("Consent opens the checklist, prefilled with what was said", async () => {
+    assert.match(await page.say("रेखा देवी आठ महीना आयरन की गोली दी सूजन नहीं है"), /पूछिए/);
+    assert.match(await page.say("हाँ"), /सवाल भरिए/);
+    assert.ok(page.shown("checklist"));
+    assert.match(page.$("checklist").innerHTML, /data-q="iron" data-v="yes" aria-pressed="true"/);
+    assert.match(page.$("checklist").innerHTML, /data-q="swelling" data-v="no" aria-pressed="true"/);
+    assert.match(page.$("checklist").innerHTML, /data-q="bleeding" data-v="" aria-pressed="true"/);
   });
 
-  await check("The same visit twice is corrected, not paid twice", async () => {
+  await check("Spoken yes and no answer the questions in order; gaps are announced before saving", async () => {
+    await page.say("नहीं"); await page.say("नहीं");
+    assert.match(await page.say("सेव करो"), /नहीं पूछे/);
+    assert.strictEqual(page.live().length, start);
+    assert.match(await page.say("सेव करो"), /अगली विज़िट/);
+    assert.doesNotMatch(page.$("reply").textContent, /₹/);
+    saved = page.live().at(-1);
+    assert.deepStrictEqual(saved.fields.answers, { iron: "yes", swelling: "no", bleeding: "no", abdomen: "no" });
+    assert.deepStrictEqual(saved.fields.danger, []);
+    assert.strictEqual((await onServer()).find((r) => r.id === saved.id).fields.answers.iron, "yes");
+  });
+
+  await check("The same visit twice is corrected, not paid twice, and keeps earlier answers", async () => {
     assert.match(await page.say("रेखा देवी आठ महीना बीपी 130 बाय 85"), /पहले से दर्ज/);
-    assert.match(await page.say("हाँ"), /बदल दी/);
+    await save();
     assert.strictEqual(page.live().length, start + 1);
-    assert.strictEqual(page.live().at(-1).fields.bp_systolic, 130);
+    assert.deepStrictEqual([page.live().at(-1).fields.bp_systolic, page.live().at(-1).fields.answers.iron], [130, "yes"]);
   });
 
   await check("Claim and undo reach the server", async () => {
@@ -96,43 +108,78 @@ async function check(name, fn) {
     assert.strictEqual(page.live().length, start);
   });
 
+  await check("Tapping answers raises and clears the alert", async () => {
+    await page.say("रेखा देवी");
+    await page.say("रेखा देवी आठ महीना");
+    if (!page.shown("checklist")) await tap({});
+    assert.match(await tap({ q: "movement", v: "yes" }), /खतरे/);
+    assert.ok(page.shown("dangerBanner"));
+    await tap({ q: "movement", v: "no" });
+    assert.ok(!page.shown("dangerBanner"));
+    await tap({ act: "cancel" });
+    assert.ok(!page.shown("checklist"));
+  });
+
+  await check("BP 210/135 saves with an alert; BP stays optional; half a reading is refused", async () => {
+    assert.match(await page.say("रेखा देवी आठ महीना बीपी 210 बाय 135"), /खतरे/);
+    assert.match(await save(), /रेफ़र/);
+    assert.strictEqual(page.live().at(-1).fields.bp_systolic, 210);
+    await page.say("पिछला हटाओ"); await page.say("हाँ");
+    await page.say("रेखा देवी आठ महीना");
+    await type("bp_systolic", "150");
+    assert.match(await page.say("सेव करो"), /दोनों नंबर/);
+    assert.match(await type("bp_systolic", "900"), /सही नहीं/);
+    await page.say("रद्द");
+  });
+
+  await check("A newborn visit gets its day and the next HBNC date", async () => {
+    await page.say("पिंकी कुमारी नवजात"); await page.say("हाँ");
+    assert.match(page.$("checklist").innerHTML, /data-day="7" aria-pressed="true"/);
+    assert.match(await page.say("बच्चा सुस्त है"), /खतरे/);
+    await save();
+    const r = page.live().at(-1);
+    assert.deepStrictEqual([r.visit_type, r.fields.hbnc_day, r.fields.danger], ["newborn", 7, ["baby limp"]]);
+    const gap = (new Date(r.fields.next_visit_date) - new Date(r.date)) / 86400000;
+    assert.strictEqual(gap, 7);
+  });
+
   await check("Unlisted name asks; cancel saves nothing", async () => {
+    const n = page.live().length;
     assert.match(await page.say("Anita Devi 5 mahina BP 110 by 70"), /\?/);
     await page.say("रद्द");
-    assert.strictEqual(page.live().length, start);
+    assert.strictEqual(page.live().length, n);
   });
 
   await check("Refused consent saves nothing but keeps the danger alert", async () => {
+    const n = page.live().length;
     assert.match(await page.say("Sunita Devi 5 mahina BP 150 by 100"), /खतरे/);
     await page.say("नहीं");
-    assert.strictEqual(page.live().length, start);
+    assert.strictEqual(page.live().length, n);
     assert.ok(page.shown("dangerBanner"));
   });
 
   await check("Impossible date and misheard BP are asked again", async () => {
     await page.say("रेखा देवी आठ महीना बीपी 120 बाय 80 अगली विज़िट 31 फरवरी");
     assert.match(page.$("reply").textContent, /कैलेंडर/);
-    await page.say("15 दिसंबर"); await page.say("रद्द करो हटा दो");
+    await page.say("15 दिसंबर"); await page.say("रद्द");
     assert.match(await page.say("Rekha Devi 8 mahina BP 1200 by 80"), /120/);
-    await page.say("haan"); await page.say("theek hai");
+    await page.say("haan"); await save();
     assert.strictEqual(page.live().at(-1).fields.bp_systolic, 120);
-  });
-
-  await check("BP 210/135 saves with an alert; unmeasured BP does not block", async () => {
-    assert.match(await page.say("रेखा देवी आठ महीना बीपी 210 बाय 135"), /खतरे/);
-    await page.say("हाँ");
-    assert.strictEqual(page.live().at(-1).fields.bp_systolic, 210);
-    assert.match(await page.say("रेखा देवी आठ महीना आयरन की गोली दी"), /सही है/);
-    await page.say("रद्द करो हटा दो");
-    assert.match(await page.say("रेखा देवी आठ महीना बीपी 150"), /बीपी कितना/);
-    assert.match(await page.say("नहीं नापा"), /सही है/);
-    await page.say("रद्द करो हटा दो");
   });
 
   await check("A doubtful reading never hides a danger sign", async () => {
     assert.match(await page.say("रेखा देवी आठ महीना बीपी 1200 बाय 80 खून आ रहा है"), /खतरे/);
     assert.ok(page.shown("dangerBanner"));
     await page.say("रद्द करो हटा दो");
+  });
+
+  await check("Other visit types are still read back and confirmed", async () => {
+    const n = page.live().length;
+    await page.say("रमेश यादव टीबी की दवा खिलाई");
+    if (/पूछिए/.test(page.$("reply").textContent)) await page.say("हाँ");
+    assert.match(page.$("reply").textContent, /सही है/);
+    assert.match(await page.say("हाँ"), /अगली विज़िट/);
+    assert.strictEqual(page.live().length, n + 1);
   });
 
   await check("Small talk and a stray yes start nothing", async () => {
@@ -149,7 +196,7 @@ async function check(name, fn) {
   await check("Failed phone storage is announced", async () => {
     const full = openPage({ ...page.storage });
     await full.wait();
-    await full.say("रमेश यादव टीबी की दवा खिलाई"); await full.say("हाँ");
+    await full.say("रमेश यादव टीबी की दवा खिलाई");
     full.storage.__proto__ = {};
     Object.defineProperty(full.storage, "asha_records", { set() { throw new Error("full"); }, get: () => "[]", configurable: true });
     assert.match(await full.say("हाँ"), /सेव नहीं/);

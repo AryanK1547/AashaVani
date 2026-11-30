@@ -70,6 +70,12 @@ The built-in parser handles the full flow with no key. If you set `LLM_API_KEY` 
 any OpenAI-compatible API), the server also asks an LLM to fill fields the parser missed.
 Without a key, `/api/extract` returns `"key not set"` and the badge shows *AI key not set*.
 
+## Guided visits
+Tap a woman on the home screen, or speak a visit. Pregnancy and newborn visits open a checklist where each
+question is **yes, no or not asked**. Speech fills what was said; "हाँ" or "नहीं" answers the highlighted
+question; "सेव करो" saves. Blank means not asked, never "normal". The questions are in `public/visits.js` and
+need clinical review before real use.
+
 ## Android app (optional)
 The same screens run as an Android app (Capacitor). It uses the phone's own Hindi speech and voice services,
 and opens without a network. Needs Node 20+, JDK 21 and the Android SDK (platform 35).

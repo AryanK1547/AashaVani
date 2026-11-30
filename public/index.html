@@ -33,7 +33,7 @@
     <img src="icon.svg" alt="" width="40" height="40" />
     <div class="brand">
       <h1>आशा वाणी</h1>
-      <p class="tag">बोलिए, रजिस्टर भरिए</p>
+      <p class="tag">घर भ्रमण रजिस्टर</p>
     </div>
     <div class="badges">
       <span id="netBadge" class="badge ok">ऑनलाइन</span>
@@ -61,19 +61,18 @@
         <dl id="visitFields"></dl>
       </div>
 
+      <div id="checklist" class="checklist hidden"></div>
+
       <div id="manualPanel" class="card manual hidden">
         <h2 id="manualTitle">हाथ से भरें</h2>
         <div id="manualBody"></div>
       </div>
 
       <div id="overview">
-        <div class="hero">
-          <p class="hello">नमस्ते, <span id="workerName"></span></p>
-          <div class="earnings">
-            <div><span class="lbl">इस महीने कमाए</span><span id="earned" class="amt">₹0</span></div>
-            <div><span class="lbl">क्लेम बाकी</span><span id="pending" class="amt">₹0</span></div>
-          </div>
-          <button id="startBtn" class="herobtn"><svg class="ic"><use href="#i-repeat"/></svg>आज का काम सुनें</button>
+        <div class="card summary">
+          <div class="hello"><div><h2>नमस्ते, <span id="workerName"></span></h2><p id="todayText"></p></div>
+            <button id="startBtn" class="listen"><svg class="ic"><use href="#i-repeat"/></svg>आज का काम सुनें</button></div>
+          <div class="stats"><div><span id="leftCount" class="amt">0</span><span class="lbl">विज़िट बाकी</span></div><div><span id="doneCount" class="amt ok-t">0</span><span class="lbl">आज पूरी</span></div></div>
         </div>
 
         <div class="sectionhead"><h2>आज के घर</h2><span id="dueCount"></span></div>
@@ -164,6 +163,7 @@
   <script src="native.js"></script>
   <script src="data.js"></script>
   <script src="parser.js"></script>
+  <script src="visits.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

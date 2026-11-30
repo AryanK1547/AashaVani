@@ -192,4 +192,32 @@ check("A woman's weight does not make it a newborn visit", () => {
   assert.notStrictEqual(note("rekha devi wajan 52 kilo").fields.visit_type, "newborn");
 });
 
+const V = require("../public/visits.js");
+
+check("What is said fills the checklist; the rest stays unasked", () => {
+  const f = note("rekha devi iron ki goli di sujan nahi hai pani toot gaya").fields;
+  assert.deepStrictEqual(V.applyHeard("ANC", {}, f), { iron: "yes", swelling: "no", waters: "yes" });
+});
+
+check("A good answer rules a sign out, a bad one raises it", () => {
+  assert.deepStrictEqual(V.dangerSigns("newborn", { feeding: "no" }, {}), ["baby not feeding"]);
+  assert.deepStrictEqual(V.dangerSigns("newborn", { feeding: "yes" }, {}, ["baby not feeding"]), []);
+  assert.deepStrictEqual(V.dangerSigns("ANC", {}, {}, ["blurred vision"]), ["blurred vision"]);
+  assert.deepStrictEqual(V.dangerSigns("newborn", {}, { weight: 1.6 }), ["low birth weight"]);
+  assert.deepStrictEqual(V.dangerSigns("newborn", {}, { weight: 2.4 }), []);
+});
+
+check("Unasked danger questions are counted, HBNC days follow the schedule", () => {
+  assert.strictEqual(V.unaskedDanger("ANC", { bleeding: "no", card: "yes" }), 7);
+  assert.deepStrictEqual([V.nextDay(7), V.nextDay(42)], [14, null]);
+});
+
+check("Every sign on a checklist has a Hindi name", () => {
+  const { DANGER_HI } = require("../public/data.js");
+  for (const type of Object.keys(V.VISITS)) {
+    const signs = [...V.items(type).flatMap((q) => (q.sign ? [q.sign, ...q.heard] : [])), ...V.VISITS[type].numbers.filter((n) => n.sign).map((n) => n.sign)];
+    for (const s of signs) assert.ok(DANGER_HI[s], s);
+  }
+});
+
 console.log(`\n${passed} checks passed`);

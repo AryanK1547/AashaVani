@@ -1,7 +1,7 @@
 // Keeps the app usable without a network. Network first, so updates arrive when online.
 // Health records are never cached here: /api requests are left alone.
 const CACHE = "ashavaani-v1";
-const SHELL = ["./", "index.html", "styles.css", "data.js", "native.js", "parser.js", "app.js", "manifest.json", "icon.svg"];
+const SHELL = ["./", "index.html", "styles.css", "data.js", "native.js", "parser.js", "visits.js", "app.js", "manifest.json", "icon.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

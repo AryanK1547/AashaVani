@@ -1,5 +1,11 @@
 # AshaVaani session log
 
+## 2026-11-30 - Redesign step 2: guided checklists, cleaner look
+
+**Done:** Pregnancy and newborn visits run on a checklist (`public/visits.js`): yes / no / not asked, prefilled from speech, HBNC day, optional measurements, alert on any danger answer, warning before saving with unasked danger questions. Tap a woman on the home list to start. Home shows work counts instead of money; the save message gives the next visit. TB and vaccination keep the read-back flow. Verified: `npm test` (37 parser, 19 flow); headless Chrome screenshots.
+
+**Pending:** step 3 navigation (today / families / claims, due dates from records); step 4 claims tab. Hindi question wording and danger rules need a health worker's review. The next date for pregnancy visits defaults to 30 days when none is said.
+
 ## 2026-11-30 - Redesign step 1: safety faults
 
 **Done:** BP optional (half a reading is asked again, "नहीं नापा" accepted); 60-260 / 30-160 accepted and alerted; danger banner shown before any question; more pregnancy and newborn danger signs; "saans" alone no longer flags; weight no longer means a newborn visit. Verified: `npm test` (33 parser, 15 flow).

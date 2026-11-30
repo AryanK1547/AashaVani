@@ -254,7 +254,7 @@
     const text = convertNumbers(rawText);
     const fields = {
       beneficiary_id: null, visit_type: null, pregnancy_month: null, bp_systolic: null, bp_diastolic: null,
-      medicines: [], medicines_denied: [], danger_signs: [], next_visit_date: null, invalid_date: false,
+      medicines: [], medicines_denied: [], danger_signs: [], danger_denied: [], next_visit_date: null, invalid_date: false,
     };
     const match = matchBeneficiary(text, beneficiaries);
     if (match.status === "matched") fields.beneficiary_id = match.id;
@@ -285,7 +285,10 @@
     }
     // For danger signs one positive mention is enough: a missed alarm is worse than a false one
     const folded = fold(text);
-    for (const [sign, words] of Object.entries(DANGER)) if (mention(folded, words.map(fold)).said) fields.danger_signs.push(sign);
+    for (const [sign, words] of Object.entries(DANGER)) {
+      const { said, denied } = mention(folded, words.map(fold));
+      if (said) fields.danger_signs.push(sign); else if (denied) fields.danger_denied.push(sign);
+    }
 
     for (const type of ["TB", "vaccination", "newborn", "ANC"]) if (has(text, KW[type])) { fields.visit_type = type; break; }
     if (fields.pregnancy_month || fields.bp_systolic) fields.visit_type = fields.visit_type === "vaccination" || fields.visit_type === "TB" ? fields.visit_type : "ANC";
@@ -327,7 +330,7 @@
   }
 
   const hasVisitData = (f) => Boolean(f.visit_type || f.pregnancy_month || f.bp_systolic || f.next_visit_date || f.invalid_date ||
-    f.medicines.length || f.medicines_denied.length || f.danger_signs.length);
+    f.medicines.length || f.medicines_denied.length || f.danger_signs.length || f.danger_denied.length);
 
   // Commands and yes/no answers
   function detectIntent(rawText) {

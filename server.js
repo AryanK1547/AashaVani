@@ -127,6 +127,8 @@ const oneOf = (v, list) => (list.includes(v) ? v : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const date = (v) => (typeof v === "string" && ISO_DATE.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v) ? v : null);
 const words = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && /^[\w /]{1,40}$/.test(x)).slice(0, 10) : []);
+const answers = (v) => Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {})
+  .filter(([k, a]) => /^[a-z_]{1,30}$/.test(k) && (a === "yes" || a === "no")).slice(0, 60));
 const shortId = (v, max) => (typeof v === "string" && v.length <= max && /^[a-z0-9]+$/i.test(v) ? v : null);
 function cleanRecord(r) {
   if (!r || typeof r !== "object") return null;
@@ -144,6 +146,7 @@ function cleanRecord(r) {
     fields: r.deleted === true ? {} : {
       pregnancy_month: num(f.pregnancy_month), bp_systolic: num(f.bp_systolic), bp_diastolic: num(f.bp_diastolic),
       medicines: words(f.medicines), danger: words(f.danger), next_visit_date: date(f.next_visit_date),
+      answers: answers(f.answers), hbnc_day: num(f.hbnc_day), hb: num(f.hb), weight: num(f.weight), temperature: num(f.temperature),
     },
   };
 }
