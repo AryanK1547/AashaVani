@@ -81,9 +81,20 @@
 
         <p class="example"><b>ऐसे बोलिए</b>“रेखा देवी, आठ महीना, बीपी 120 बाय 80, आयरन की गोली दी, अगली विज़िट 15 दिसंबर”</p>
 
-        <p class="privacy"><svg class="ic"><use href="#i-lock"/></svg><span>यह ऐप आवाज़ सेव नहीं करता, लोकेशन नहीं लेता। आवाज़ पहचानने के लिए ब्राउज़र आवाज़ बाहर की सेवा (जैसे Google) को भेज सकता है। रजिस्टर की जानकारी फ़ोन में सेव होती है और सर्वर पर सिंक होती है, जिसे ANM देख सकती हैं।
+        <p class="privacy"><svg class="ic"><use href="#i-lock"/></svg><span>यह ऐप आवाज़ सेव नहीं करता, लोकेशन नहीं लेता। आवाज़ पहचानने के लिए आवाज़ बाहर की सेवा (जैसे Google) को भेजी जा सकती है। रजिस्टर की जानकारी फ़ोन में सेव होती है और सर्वर पर सिंक होती है, जिसे ANM देख सकती हैं।
           <span id="aiNote" class="hidden">बोला हुआ लिखा पाठ AI सेवा को भी भेजा जाता है।</span></span></p>
       </div>
+
+      <details id="serverBox" class="server hidden">
+        <summary>सर्वर सेटिंग</summary>
+        <form id="serverForm">
+          <label for="serverUrl">सर्वर का पता</label>
+          <input id="serverUrl" type="url" inputmode="url" placeholder="https://..." />
+          <label for="serverKey">एक्सेस कोड</label>
+          <input id="serverKey" type="password" autocomplete="off" />
+          <button class="primary">सेव करें</button>
+        </form>
+      </details>
     </section>
 
     <!-- LEDGER -->
@@ -150,6 +161,7 @@
     <button class="tab" data-tab="claim"><svg class="ic"><use href="#i-file"/></svg>क्लेम फॉर्म</button>
   </nav>
 
+  <script src="native.js"></script>
   <script src="data.js"></script>
   <script src="parser.js"></script>
   <script src="app.js"></script>

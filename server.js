@@ -27,6 +27,14 @@ app.use((req, res, next) => {
   next();
 });
 
+// The Android app's pages come from https://localhost, so it alone may call the API from another origin
+const APP_ORIGIN = "https://localhost";
+app.use("/api", (req, res, next) => {
+  if (req.get("origin") !== APP_ORIGIN) return next();
+  res.set({ "Access-Control-Allow-Origin": APP_ORIGIN, "Access-Control-Allow-Headers": "Content-Type, X-Sync-Key", Vary: "Origin" });
+  return req.method === "OPTIONS" ? res.sendStatus(204) : next();
+});
+
 // At most 60 API calls a minute from one address
 const hits = new Map();
 setInterval(() => hits.clear(), 60000).unref();

@@ -1,5 +1,16 @@
 # AshaVaani session log
 
+## 2026-11-30 - Built the Android app
+
+**Done:**
+- Capacitor 7 project in `android/`: native Hindi speech, voice and print (`public/native.js`, `PrinterPlugin.java`), server address and code setting, CORS for the app only, HTTPS only except localhost, cloud backup off, app icon.
+- Debug APK builds. On an Android 15 virtual phone: install, typed visit with consent, sync over USB forwarding, mic permission, restart in airplane mode, offline badge and message, claim print preview.
+- Verified: `npm test` (29 parser, 13 flow checks). **Not verified:** real phone, recognising spoken Hindi, audible voice, auto-listen, calling the ANM.
+
+**Pending:** Test on a real phone. Host the server on HTTPS. Offline recognition failed on the virtual phone (Hindi speech pack missing).
+
+**Build note:** the Gradle 8.11.1 download timed out here; built with the installed Gradle 8.10.2, with `GRADLE_USER_HOME` in `../.gradle-home` because C: is nearly full.
+
 ## 2026-11-30 - Redesigned the ASHA screen
 
 **Done:**

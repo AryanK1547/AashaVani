@@ -64,6 +64,11 @@ body.app main { flex: 1; min-height: 0; overflow-y: auto; }
 .privacy { display: flex; gap: 8px; margin: 16px 2px 0; color: var(--muted); font-size: 12.5px; }
 .privacy .ic { width: 16px; height: 16px; margin-top: 2px; }
 
+.server { margin-top: 14px; color: var(--muted); font-size: 14px; }
+.server summary { min-height: 40px; padding: 8px 2px; cursor: pointer; }
+.server form { display: grid; gap: 6px; padding-bottom: 8px; }
+body:has(#visitCard:not(.hidden)) .server { display: none; }
+
 /* ---------- Visit in progress ---------- */
 .steps { display: flex; list-style: none; margin: 0 0 10px; padding: 0; counter-reset: step; }
 .steps li { flex: 1; position: relative; text-align: center; font-size: 13px; color: var(--muted); counter-increment: step; }

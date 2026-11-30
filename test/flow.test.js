@@ -38,7 +38,7 @@ function openPage(storage = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  for (const f of ["data.js", "parser.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, "public", f), "utf8"), ctx);
+  for (const f of ["native.js", "data.js", "parser.js", "app.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, "public", f), "utf8"), ctx);
   const wait = () => new Promise((r) => setTimeout(r, 100));
   return {
     $, storage, wait,
@@ -142,6 +142,13 @@ async function check(name, fn) {
     for (const [url, body] of [["/api/sync", { records: [] }], ["/api/extract", {}], ["/api/records", undefined]])
       assert.strictEqual((await api(url, { key: "wrong", body })).status, 401, url);
     assert.strictEqual((await fetch(BASE + "/data/records.json")).status, 404);
+  });
+
+  await check("Only the Android app may call from another origin", async () => {
+    const preflight = (origin) => fetch(BASE + "/api/sync", { method: "OPTIONS", headers: { Origin: origin, "Access-Control-Request-Method": "POST" } });
+    const ok = await preflight("https://localhost");
+    assert.deepStrictEqual([ok.status, ok.headers.get("access-control-allow-origin")], [204, "https://localhost"]);
+    assert.strictEqual((await preflight("https://example.com")).headers.get("access-control-allow-origin"), null);
   });
 
   await check("Server rejects bad input without leaking details", async () => {

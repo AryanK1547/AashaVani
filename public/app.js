@@ -3,6 +3,7 @@
   const P = window.AshaParser;
   const { RATES, BENEFICIARIES, WORKER, seedHistory } = window.ASHA_DATA;
   const $ = (id) => document.getElementById(id);
+  const native = window.AshaNative || null; // set only inside the Android app
   const HI_MONTHS = ["जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"];
   const MED_HI = { IFA: "आयरन की गोली", calcium: "कैल्शियम", TB_dose: "टीबी की दवा", ORS: "ओआरएस", vaccine: "टीका" };
   const DANGER_HI = { bleeding: "खून आना", "high fever": "तेज़ बुखार", swelling: "सूजन", "baby not feeding": "बच्चा दूध नहीं पी रहा", "breathing difficulty": "साँस की तकलीफ़", "fits / unconscious": "दौरा / बेहोशी", "high BP": "बीपी बहुत ज़्यादा" };
@@ -48,7 +49,12 @@
     showStep();
     speak(text);
   }
+  const listenAfter = (turn) => { if (turn === speechTurn && voiceTurn && state.mode !== "idle" && $("autoListen").checked) startListening(); };
   function speak(text) {
+    if (native) {
+      const turn = ++speechTurn;
+      return native.stop().then(() => turn === speechTurn && native.speak(text).then(() => listenAfter(turn))).catch(() => {});
+    }
     if (!("speechSynthesis" in window)) return;
     const turn = ++speechTurn;
     speechSynthesis.cancel();
@@ -58,11 +64,11 @@
       u.lang = "hi-IN"; u.rate = 0.95;
       if (hiVoice) u.voice = hiVoice;
       // open the mic only after the last sentence of a question that is still current
-      if (i === sentences.length - 1) u.onend = () => { if (turn === speechTurn && voiceTurn && state.mode !== "idle" && $("autoListen").checked) startListening(); };
+      if (i === sentences.length - 1) u.onend = () => listenAfter(turn);
       speechSynthesis.speak(u);
     });
   }
-  function stopSpeaking() { speechTurn++; if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+  function stopSpeaking() { speechTurn++; if (native) native.stop(); else if ("speechSynthesis" in window) speechSynthesis.cancel(); }
 
   // Where the visit stands: 1 speak, 2 consent, 3 check, 4 saved
   const STEP_OF = { ask_name: 1, ask_consent: 2, ask_field: 3, confirm_value: 3, confirm: 3 };
@@ -80,7 +86,7 @@
   const yesNo = (yesLabel, noLabel, onYes, onNo) => setChoices([{ label: yesLabel, kind: "yes", onClick: onYes }, { label: noLabel, kind: "no", onClick: onNo }]);
 
   // ---------- Listening (browser speech recognition, Hindi) ----------
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const SR = native ? native.Recognition : window.SpeechRecognition || window.webkitSpeechRecognition;
   let rec = null, listening = false, gotResult = false;
   if (SR) {
     rec = new SR();
@@ -165,7 +171,7 @@
     if (!state.llm) return;
     try {
       const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 4000);
-      const r = await fetch("/api/extract", {
+      const r = await fetch(apiUrl("/api/extract"), {
         method: "POST", headers: apiHeaders(), signal: ctrl.signal,
         body: JSON.stringify({ transcript: text, beneficiaries: BENEFICIARIES.map((b) => b.roman) }),
       });
@@ -495,19 +501,23 @@
   // Access code for the server, given once as /#key=CODE and then remembered on this phone
   const hashKey = new URLSearchParams(location.hash.slice(1)).get("key");
   if (hashKey) { store.set("key", hashKey); history.replaceState(null, "", location.pathname); }
+  // The website talks to its own server. The Android app needs the address typed in once.
+  const server = () => (native ? store.get("server", "") : "");
+  const apiUrl = (path) => server() + path;
+  const canReachServer = () => !native || Boolean(server());
   function apiHeaders() { return { "Content-Type": "application/json", "X-Sync-Key": encodeURIComponent(store.get("key", "")) }; }
 
   let syncing = false;
   async function sync() {
     const unsynced = state.records.filter((r) => !r.synced);
     updateNet(unsynced.length);
-    if (syncing || !unsynced.length || !navigator.onLine) return;
+    if (syncing || !unsynced.length || !navigator.onLine || !canReachServer()) return;
     const batch = unsynced.slice(0, 100).map((r) => ({ ...r })); // snapshot of what is sent
     syncing = true;
     let ok = false, rejected = [];
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 10000);
     try {
-      const r = await fetch("/api/sync", { method: "POST", headers: apiHeaders(), body: JSON.stringify({ records: batch }), signal: ctrl.signal });
+      const r = await fetch(apiUrl("/api/sync"), { method: "POST", headers: apiHeaders(), body: JSON.stringify({ records: batch }), signal: ctrl.signal });
       if (r.ok) rejected = (await r.json()).rejectedIds || [];
       ok = r.ok;
       $("syncNote").textContent = r.status === 401 ? "सिंक कोड गलत है या नहीं डाला गया" : "";
@@ -567,7 +577,7 @@
   $("workerName").textContent = WORKER.name;
   $("callAnm").href = "tel:" + WORKER.anmPhone;
   $("makeClaim").onclick = makeClaim;
-  $("printClaim").onclick = () => window.print();
+  $("printClaim").onclick = () => (native ? native.print().catch(() => say("प्रिंट नहीं हो पाया।")) : window.print());
   $("speakLedger").onclick = () => runCommand("earnings");
   $("typeForm").onsubmit = (e) => { e.preventDefault(); voiceTurn = false; $("typeBox").open = false; const v = $("typeInput").value; $("typeInput").value = ""; $("liveText").textContent = "“" + v + "”"; handleTranscript(v, 1); };
   const SAMPLES = [
@@ -578,12 +588,30 @@
   ];
   SAMPLES.forEach((s) => { const b = document.createElement("button"); b.textContent = s; b.onclick = () => { voiceTurn = false; $("typeBox").open = false; $("liveText").textContent = "“" + s + "”"; handleTranscript(s, 1); }; $("samples").appendChild(b); });
 
-  fetch("/api/config").then((r) => r.json()).then((c) => {
-    state.llm = c.llmEnabled;
-    $("aiNote").classList.toggle("hidden", !c.llmEnabled);
-    $("aiBadge").classList.toggle("hidden", !c.llmEnabled);
-  }).catch(() => {});
+  function loadConfig() {
+    if (!canReachServer()) return;
+    fetch(apiUrl("/api/config")).then((r) => r.json()).then((c) => {
+      state.llm = c.llmEnabled;
+      $("aiNote").classList.toggle("hidden", !c.llmEnabled);
+      $("aiBadge").classList.toggle("hidden", !c.llmEnabled);
+    }).catch(() => {});
+  }
+  loadConfig();
 
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (native) {
+    $("serverBox").classList.remove("hidden");
+    $("serverUrl").value = server();
+    $("serverKey").value = store.get("key", "");
+    $("serverForm").onsubmit = (e) => {
+      e.preventDefault();
+      const url = $("serverUrl").value.trim().replace(/\/+$/, "");
+      // health data goes only over HTTPS; plain HTTP is allowed for a computer on the USB cable
+      if (url && !/^(https:\/\/.+|http:\/\/localhost(:\d+)?)$/i.test(url)) return say("सर्वर का पता https:// से शुरू होना चाहिए।");
+      store.set("server", url); store.set("key", $("serverKey").value.trim());
+      $("syncNote").textContent = "";
+      say("सर्वर सेटिंग सेव हो गई।");
+      loadConfig(); sync();
+    };
+  } else if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   persist(); renderAll(); updateNet(); sync();
 })();

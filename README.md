@@ -70,6 +70,23 @@ The built-in parser handles the full flow with no key. If you set `LLM_API_KEY` 
 any OpenAI-compatible API), the server also asks an LLM to fill fields the parser missed.
 Without a key, `/api/extract` returns `"key not set"` and the badge shows *AI key not set*.
 
+## Android app (optional)
+The same screens run as an Android app (Capacitor). It uses the phone's own Hindi speech and voice services,
+and opens without a network. Needs Node 20+, JDK 21 and the Android SDK (platform 35).
+
+```bash
+npm install
+npm run android:sync                      # copy the web app into the Android project
+cd android && ./gradlew assembleDebug     # APK: android/app/build/outputs/apk/debug/app-debug.apk
+```
+Install with `adb install -r <apk>`, or copy the APK to the phone and open it.
+
+To sync with a server, open **सर्वर सेटिंग** at the bottom of the home screen and enter its `https://` address
+and access code. For a computer on the USB cable: run `adb reverse tcp:3000 tcp:3000` and enter
+`http://localhost:3000`. Offline Hindi speech depends on the phone having the Hindi speech pack.
+
+This is a debug build for demos, not a Play Store release.
+
 ## How it works
 | Part | Tool | Why |
 |---|---|---|
