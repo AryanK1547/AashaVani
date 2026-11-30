@@ -14,17 +14,24 @@
   const addDays = (n) => { const d = new Date(today); d.setDate(d.getDate() + n); return P.iso(d); };
   const store = {
     get(k, fallback) { try { const v = localStorage.getItem("asha_" + k); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
-    set(k, v) { try { localStorage.setItem("asha_" + k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+    set(k, v) { try { localStorage.setItem("asha_" + k, JSON.stringify(v)); return true; } catch { return false; } }, // full or blocked
   };
+  // Records that this version cannot read are left out instead of crashing the app
+  function loadRecords() {
+    const saved = store.get("records", null);
+    if (!Array.isArray(saved)) return seedHistory(today);
+    return saved.filter((r) => r && typeof r.date === "string" && RATES[r.visit_type] && BENEFICIARIES.some((b) => b.id === r.beneficiaryId));
+  }
   const state = {
-    records: store.get("records", null) || seedHistory(today),
+    records: loadRecords(),
     due: store.get("due", null) || Object.fromEntries(BENEFICIARIES.map((b) => [b.id, addDays(b.dueOffset)])),
     doneToday: store.get("done_" + todayIso, []),
     consent: store.get("consent", {}), // beneficiary id -> date permission was given
     mode: "idle", // idle | ask_name | ask_consent | ask_field | confirm_value | confirm | confirm_undo
     draft: null, pending: null, fails: 0, llm: false,
   };
-  const persist = () => { store.set("records", state.records); store.set("due", state.due); store.set("done_" + todayIso, state.doneToday); store.set("consent", state.consent); };
+  // true only if everything reached storage
+  const persist = () => [store.set("records", state.records), store.set("due", state.due), store.set("done_" + todayIso, state.doneToday), store.set("consent", state.consent)].every(Boolean);
   const live = () => state.records.filter((r) => !r.deleted); // deleted visits stay only so the server learns of it
   const byId = (id) => BENEFICIARIES.find((b) => b.id === id);
   const fmtDate = (isoStr) => { const d = new Date(isoStr + "T00:00:00"); return `${d.getDate()} ${HI_MONTHS[d.getMonth()]}`; };
@@ -38,10 +45,12 @@
     $("reply").textContent = text;
     if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "hi-IN"; u.rate = 0.95;
-    if (hiVoice) u.voice = hiVoice;
-    speechSynthesis.speak(u);
+    for (const sentence of text.split(/(?<=[।?!])\s+/)) {
+      const u = new SpeechSynthesisUtterance(sentence);
+      u.lang = "hi-IN"; u.rate = 0.95;
+      if (hiVoice) u.voice = hiVoice;
+      speechSynthesis.speak(u);
+    }
   }
   function setChoices(items) {
     const box = $("choices"); box.innerHTML = "";
@@ -65,6 +74,7 @@
       else if (e.error === "not-allowed") say("माइक की अनुमति दीजिए, फिर दोबारा दबाइए।");
       else if (e.error === "audio-capture") say("माइक नहीं मिला। नीचे लिखकर भेज सकती हैं।");
       else if (e.error === "network") { say("आवाज़ पहचानने के लिए इंटरनेट चाहिए। अभी नीचे लिखकर भेजिए, रिकॉर्ड फ़ोन में सेव रहेगा।"); $("typeForm").closest("details").open = true; }
+      else if (e.error !== "aborted") { say("आवाज़ अभी नहीं चल रही। नीचे लिखकर भेजिए।"); $("typeForm").closest("details").open = true; }
     };
     rec.onend = () => { setListening(false); if (!gotResult) handleNoise(); };
   } else {
@@ -73,7 +83,7 @@
   function setListening(on) { listening = on; $("micBtn").classList.toggle("listening", on); $("micHint").textContent = on ? "सुन रही हूँ... बोलिए" : "दबाइए और बोलिए"; }
   $("micBtn").onclick = () => {
     if (!rec) { $("typeForm").closest("details").open = true; return; }
-    if (listening) { rec.stop(); return; }
+    if (listening) { gotResult = true; rec.stop(); return; } // stopping on purpose is not noise; speech already heard still arrives
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     gotResult = false; $("liveText").textContent = "";
     try { rec.start(); setListening(true); } catch { /* already started */ }
@@ -91,7 +101,9 @@
   }
 
   // ---------- Main conversation loop ----------
+  let busy = false; // true while waiting for the optional AI
   async function handleTranscript(text, confidence) {
+    if (busy) return;
     if (!text || !text.trim() || (confidence > 0 && confidence < 0.6)) return handleNoise();
     state.fails = 0;
     hideManual();
@@ -111,9 +123,11 @@
     // idle: is this a visit note or a command?
     const { fields, match } = P.extractVisit(text, BENEFICIARIES, today);
     if (match.status === "none" && ["earnings", "today", "tomorrow", "claim"].includes(intent)) return runCommand(intent);
-    state.draft = { fields, match, transcript: text };
-    await enrichWithAI(text);
-    processDraft();
+    if (match.status === "none" && !P.hasVisitData(fields)) return say("समझ नहीं आया। विज़िट ऐसे बोलिए: “रेखा देवी, आठ महीना, बीपी 120 बाय 80”।");
+    const draft = (state.draft = { fields, match });
+    busy = true;
+    try { await enrichWithAI(text); } finally { busy = false; }
+    if (state.draft === draft) processDraft();
   }
 
   // Optional AI: only fills fields the built-in parser left empty.
@@ -127,6 +141,7 @@
       });
       if (!r.ok) return;
       const { fields: raw } = await r.json();
+      if (!state.draft) return;
       const f = state.draft.fields;
       // The AI may only suggest a name. The ASHA still chooses it.
       if (!f.beneficiary_id && raw && raw.beneficiary_name) {
@@ -141,6 +156,7 @@
 
   function processDraft(changedKeys) {
     const d = state.draft, f = d.fields;
+    $("visitCard").classList.add("hidden"); hideManual(); setChoices([]); // shown again only when relevant
     // 1. Who was visited?
     if (!f.beneficiary_id) {
       const opts = d.match.status === "ambiguous" ? d.match.options : dueToday().map((b) => b.id).slice(0, 4);
@@ -203,7 +219,7 @@
     const opts = state.pending.options;
     if (/(रद्द|radd|cancel|कोई नहीं|koi nahi)/.test(t)) { dropDraft(); return say("ठीक है, ये विज़िट दर्ज नहीं की।"); }
     if (opts.length === 1 && P.detectIntent(text) === "yes") return chooseName(opts[0]);
-    if (/(pehla|पहला|पहली|first)/.test(t)) return chooseName(opts[0]);
+    if (/(pehla|पहला|पहली|first)/.test(t) && opts[0]) return chooseName(opts[0]);
     if (/(doosra|dusra|दूसरा|दूसरी|second)/.test(t) && opts[1]) return chooseName(opts[1]);
     const m = P.matchBeneficiary(P.convertNumbers(text), BENEFICIARIES);
     if (m.status === "matched") return chooseName(m.id);
@@ -226,6 +242,7 @@
     if (state.fails >= 2) showManual(field);
   }
   function answerField(text) {
+    if (state.mode !== "ask_field") return;
     const { field } = state.pending, f = state.draft.fields;
     const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number);
     if (field === "bp") {
@@ -241,7 +258,7 @@
       if (!date) return say("तारीख बोलिए, जैसे: 15 दिसंबर");
       f.next_visit_date = date;
     }
-    state.mode = "idle"; processDraft([field === "bp" ? "bp_systolic" : field]);
+    state.fails = 0; state.mode = "idle"; processDraft([field === "bp" ? "bp_systolic" : field]);
   }
 
   function askImplausible(issue) {
@@ -285,6 +302,7 @@
     renderVisitCard(f, changedKeys);
     const dangers = dangerList(f);
     let msg = readback(f, changedKeys);
+    if (!changedKeys && sameToday(f)) msg = "आज की ये विज़िट पहले से दर्ज है, “हाँ” कहने पर बदल जाएगी। " + msg;
     const warned = showDanger(f);
     if (dangers.length && !changedKeys) msg = warned + msg;
     say(msg);
@@ -321,24 +339,31 @@
     say("पहले इस विज़िट की पुष्टि कीजिए: “हाँ” या “नहीं”।");
   }
 
+  const sameToday = (f) => live().find((r) => r.date === todayIso && r.beneficiaryId === f.beneficiary_id && r.visit_type === f.visit_type);
+
   function saveVisit() {
     if (!state.draft || state.mode !== "confirm") return;
     const { invalid_date, medicines_denied, ...f } = state.draft.fields;
-    const recd = {
-      id: "r" + Date.now() + Math.random().toString(36).slice(2, 8), beneficiaryId: f.beneficiary_id, visit_type: f.visit_type, date: todayIso,
-      amount: RATES[f.visit_type].amount, status: "pending", synced: false, updatedAt: Date.now(),
+    const details = {
       consentDate: state.consent[f.beneficiary_id], confirmedAt: new Date().toISOString(),
-      prevDue: state.due[f.beneficiary_id],
       fields: { ...f, danger: dangerList(f) }, // transcript and audio are NOT stored
     };
-    state.records.push(recd);
+    // Saying the same visit again corrects it. It is never paid twice.
+    const existing = sameToday(f);
+    if (existing) touch(existing, details);
+    else state.records.push({
+      id: "r" + Date.now() + Math.random().toString(36).slice(2, 8), beneficiaryId: f.beneficiary_id, visit_type: f.visit_type, date: todayIso,
+      amount: RATES[f.visit_type].amount, status: "pending", synced: false, updatedAt: Date.now(),
+      prevDue: state.due[f.beneficiary_id], ...details,
+    });
     state.due[f.beneficiary_id] = f.next_visit_date || addDays(30);
     if (!state.doneToday.includes(f.beneficiary_id)) state.doneToday.push(f.beneficiary_id);
-    persist();
+    const stored = persist();
     dropDraft();
     renderAll(); sync();
     const s = totals();
-    say(`विज़िट जुड़ गई। इस महीने ${rupee(s.earned)} कमाए, ${rupee(s.pending)} का क्लेम बाकी है।`);
+    if (!stored) return say("ध्यान दीजिए: फ़ोन में सेव नहीं हो पाया। ऐप बंद मत कीजिए, जगह खाली कीजिए या ANM को बताइए।");
+    say(`${existing ? "विज़िट बदल दी।" : "विज़िट जुड़ गई।"} इस महीने ${rupee(s.earned)} कमाए, ${rupee(s.pending)} का क्लेम बाकी है।`);
   }
 
   const lastToday = () => [...live()].reverse().find((r) => r.date === todayIso);
@@ -401,7 +426,8 @@
   function hideManual() { $("manualPanel").classList.add("hidden"); }
   function showManualFallback() {
     if (state.mode === "ask_field") return showManual(state.pending.field);
-    if (state.mode === "ask_consent" || state.mode === "ask_name") return; // their buttons are already showing
+    if (["ask_consent", "ask_name", "confirm_undo"].includes(state.mode)) return; // keep what is on screen
+    if (state.mode === "confirm_value") { state.draft.fields.bp_systolic = null; return askField("bp"); }
     if (state.mode === "confirm") return setChoices([{ label: "✔ हाँ, सही है", onClick: saveVisit }, { label: "✖ रद्द", onClick: () => askUndo() }]);
     setChoices(dueToday().map((b) => ({ label: b.name, onClick: () => { state.draft = { fields: P.extractVisit("", [], today).fields, match: { status: "none" } }; chooseName(b.id); } })));
     $("typeForm").closest("details").open = true;
@@ -420,7 +446,11 @@
     } else {
       $("manualTitle").textContent = "अगली विज़िट की तारीख";
       body.innerHTML = `<div class="row"><input type="date" id="mDate" min="${todayIso}"><button class="primary" id="mOk">ठीक</button></div>`;
-      $("mOk").onclick = () => { state.draft.fields.next_visit_date = $("mDate").value; state.mode = "idle"; hideManual(); processDraft(["next_visit_date"]); };
+      $("mOk").onclick = () => {
+        const value = $("mDate").value;
+        if (state.mode !== "ask_field" || !value) return say("तारीख चुनिए।");
+        state.draft.fields.next_visit_date = value; state.fails = 0; state.mode = "idle"; processDraft(["next_visit_date"]);
+      };
     }
   }
 
@@ -437,17 +467,21 @@
     if (syncing || !unsynced.length || !navigator.onLine) return;
     const batch = unsynced.slice(0, 100).map((r) => ({ ...r })); // snapshot of what is sent
     syncing = true;
-    let ok = false;
+    let ok = false, rejected = [];
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 10000);
     try {
-      const r = await fetch("/api/sync", { method: "POST", headers: apiHeaders(), body: JSON.stringify({ records: batch }) });
+      const r = await fetch("/api/sync", { method: "POST", headers: apiHeaders(), body: JSON.stringify({ records: batch }), signal: ctrl.signal });
+      if (r.ok) rejected = (await r.json()).rejectedIds || [];
       ok = r.ok;
       $("syncNote").textContent = r.status === 401 ? "सिंक कोड गलत है या नहीं डाला गया" : "";
     } catch { /* stay queued */ }
+    clearTimeout(timer);
     syncing = false;
     if (!ok) return;
     // a record changed while the request was in flight stays queued
-    batch.forEach((sent) => { const x = state.records.find((r) => r.id === sent.id); if (x && x.updatedAt === sent.updatedAt) x.synced = true; });
+    batch.forEach((sent) => { const x = state.records.find((r) => r.id === sent.id); if (x && x.updatedAt === sent.updatedAt && !rejected.includes(sent.id)) x.synced = true; });
     persist();
+    if (rejected.length) { $("syncNote").textContent = "कुछ रिकॉर्ड सर्वर ने नहीं लिए। ANM को बताइए।"; return updateNet(); }
     return sync();
   }
   function updateNet(unsyncedCount = state.records.filter((r) => !r.synced).length) {
@@ -458,6 +492,7 @@
     $("syncBadge").classList.toggle("hidden", unsyncedCount === 0);
   }
   window.addEventListener("online", sync);
+  window.addEventListener("focus", () => { if (!state.draft && P.iso(new Date()) !== todayIso) location.reload(); });
   window.addEventListener("offline", () => updateNet());
 
   // ---------- Rendering ----------

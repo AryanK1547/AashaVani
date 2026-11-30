@@ -136,4 +136,34 @@ check("'महीना' is not heard as the name 'मीना'", () => {
   assert.strictEqual(note("मीना देवी महीना आठ").match.id, "b6");
 });
 
+check("Both denied medicines are left out", () => {
+  for (const s of ["sunita ko iron aur calcium dono nahi di", "iron calcium nahi di", "आयरन कैल्शियम नहीं दी"]) assert.deepStrictEqual(note(s).fields.medicines, [], s);
+  assert.deepStrictEqual(note("iron di calcium nahi di").fields.medicines, ["IFA"]);
+});
+
+check("Listed danger signs are still checked one by one", () => {
+  assert.ok(note("tez bukhar sujan nahi hai").fields.danger_signs.includes("high fever"));
+});
+
+check("Two women in one note -> ask", () => {
+  for (const s of ["sunita devi ke pati ramesh ne bataya", "रेखा देवी और सुनीता देवी के घर गई"]) assert.strictEqual(note(s).match.status, "ambiguous", s);
+  assert.strictEqual(note("रेखा कुमारी").match.id, "b2");
+});
+
+check("'aathva mahina' and 'BP 120 aur 80'", () => {
+  const { fields } = note("rekha devi aathva mahina blood pressure 120 aur 80 phir kal aana");
+  assert.deepStrictEqual([fields.pregnancy_month, fields.bp_systolic, fields.bp_diastolic, fields.next_visit_date], [8, 120, 80, "2026-12-01"]);
+});
+
+check("A bare 'pichla' does not mean delete", () => {
+  assert.strictEqual(P.detectIntent("पिछला महीना सात था"), null);
+  assert.strictEqual(P.detectIntent("pichla hatao"), "undo");
+  assert.strictEqual(P.detectIntent("ji"), "yes");
+});
+
+check("Small talk is not a visit", () => {
+  assert.strictEqual(P.hasVisitData(note("आज मौसम अच्छा है").fields), false);
+  assert.strictEqual(P.hasVisitData(note("iron nahi di").fields), true);
+});
+
 console.log(`\n${passed} checks passed`);

@@ -11,4 +11,8 @@ services:
       - LLM_API_KEY=${LLM_API_KEY:-}
       - LLM_BASE_URL=${LLM_BASE_URL:-https://api.openai.com/v1}
       - LLM_MODEL=${LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - asha-data:/app/data # synced records survive a rebuild
     restart: unless-stopped
+volumes:
+  asha-data:

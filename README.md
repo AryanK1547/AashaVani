@@ -35,6 +35,7 @@ rejected, and pay arrives months late. Most ASHAs type slowly, work in Hindi/Bho
 | "Yes, but the month is seven" | Applies the correction and reads it back again before saving |
 | Unlisted name close to a listed one ("Anita") | Asks; never saves under another name by itself |
 | Date that does not exist ("31 February") | Asks for the date again |
+| Same visit said twice in a day | Updates the record; it is never paid twice |
 | Wrong entry | "पिछला हटाओ" deletes the last visit after confirmation |
 | Offline | App reopens from cache after the first visit, saves on the phone, shows "सिंक बाकी", syncs when back online. Browser speech recognition needs a network, so type instead |
 | Browser without speech support | Text box + demo sentences still run the same flow |
@@ -61,7 +62,7 @@ Without Docker:
 ```bash
 npm install
 npm start      # http://localhost:3000
-npm test       # 23 parser checks on real-style Hindi/Hinglish sentences
+npm test       # parser checks on Hindi/Hinglish sentences, plus conversation and server checks
 ```
 
 ### Optional AI extraction
@@ -88,7 +89,7 @@ public/
   dashboard.*  ANM view of synced visits
   sw.js        offline cache (with manifest.json, icon.svg)
 server.js      Express server: static app, /api/config, /api/extract, /api/sync
-test/parser.test.js
+test/          parser.test.js, flow.test.js
 docs/          privacy note, session log
 ```
 

@@ -1,5 +1,17 @@
 # AshaVaani session log
 
+## 2026-11-30 - Code hardening pass
+
+**Done:**
+- Parsing: two names in one note, back-to-back denied medicines, "BP 120 aur 80", "aathva", "phir kal", bare "पिछला" no longer deletes.
+- App: one record per beneficiary, visit type and day; small talk starts no visit; failed or damaged storage handled; mic errors shown; deliberate mic stop is not noise; replies spoken by sentence; stale buttons cleared; sync time limit and rejected records kept.
+- Server: damaged records file is never overwritten, JSON errors without details, AI request time limit, real-date check. Container runs without root and keeps records in a volume.
+- Verified: `npm test` (29 parser, 12 flow checks); test container saved a record as user `node`. **Not verified:** microphone, spoken replies, real phone.
+
+**Pending:** UI redesign; voice changes (auto-listen, keep listening through pauses, repeat button).
+
+**Decisions:** Repeating a visit on the same day updates it. Two children of one beneficiary vaccinated the same day count as one visit.
+
 ## 2026-11-30 - Fixed edge-case bugs, added consent, access code, offline, dashboard
 
 **Done:**

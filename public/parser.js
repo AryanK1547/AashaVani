@@ -41,8 +41,8 @@
   const addO = (n, words) => words.forEach((w) => (ORDINAL[w] = n));
   addO(1, ["pehla", "पहला"]); addO(2, ["doosra", "dusra", "दूसरा"]); addO(3, ["teesra", "tisra", "तीसरा"]);
   addO(4, ["chautha", "चौथा"]); addO(5, ["panchwa", "paanchwa", "पांचवां", "पाँचवाँ", "पांचवा"]);
-  addO(6, ["chhatha", "chhatwa", "छठा", "छठवां"]); addO(7, ["satwa", "saatwa", "satwan", "सातवां", "सातवाँ", "सातवा"]);
-  addO(8, ["athwa", "aathwa", "आठवां", "आठवाँ", "आठवा"]); addO(9, ["nauwa", "nauvan", "नौवां", "नौवाँ", "नौवा"]);
+  addO(6, ["chhatha", "chhatwa", "छठा", "छठवां"]); addO(7, ["satwa", "saatwa", "satwan", "satva", "saatva", "saatvan", "सातवां", "सातवाँ", "सातवा"]);
+  addO(8, ["athwa", "aathwa", "athva", "aathva", "aathvan", "आठवां", "आठवाँ", "आठवा"]); addO(9, ["nauwa", "nauvan", "नौवां", "नौवाँ", "नौवा"]);
 
   // "saath" (60 / with) and "do" (2 / give) are numbers only next to a number context
   const CONTEXT_NUM = { saath: 60, do: 2 };
@@ -110,6 +110,9 @@
 
     const top = scored[0];
     if (!top || top.score < 0.6) return { status: "none" };
+    // Two different people named in full or by an unshared name: never pick one silently
+    const other = top.score === 1 && scored.slice(1).find((s) => s.score === 1 && !top.alias.includes(s.alias) && !s.alias.includes(top.alias));
+    if (other) return { status: "ambiguous", options: [top.b.id, other.b.id] };
     // Only a first name was heard ("रेखा") and two people share it -> ask which one
     const firstName = top.alias.split(" ").length === 1 ? top.alias : null;
     const sameFirst = firstName ? list.filter((b) => b.aliases.some((a) => a.split(" ")[0] === firstName)) : [];
@@ -131,7 +134,7 @@
     earnings: ["paisa", "paise", "पैसा", "पैसे", "kamai", "कमाई", "kamaya", "कमाया", "earning", "कितना बना", "kitna bana"],
     schedule: ["kiske", "किसके", "kahan", "कहाँ", "कहां", "kaun", "कौन", "jaana hai", "जाना है", "list", "लिस्ट"],
     claim: ["claim", "क्लेम", "फॉर्म", "फार्म", "form"],
-    undo: ["pichla hatao", "पिछला हटाओ", "पिछली हटाओ", "pichhla", "पिछला", "undo", "hata do", "हटा दो"],
+    undo: ["pichla hatao", "pichhla hatao", "पिछला हटाओ", "पिछली हटाओ", "undo", "hata do", "हटा दो"],
     but: ["lekin", "लेकिन", "magar", "मगर", "par", "पर", "but", "ruko", "रुको"],
     tomorrow: ["kal", "कल", "tomorrow"],
     ANC: ["garbh", "गर्भ", "pregnant", "प्रेग्नेंट", "anc", "महीना", "महीने", "mahina", "mahine"],
@@ -168,14 +171,23 @@
   const NEG_STOP = new Set(["hai", "है", "tha", "था", "thi", "थी", "aur", "और", "lekin", "लेकिन", "par", "पर", "but", "magar", "मगर",
     "ruk", "रुक", "band", "बंद", "kam", "कम", "bp", "बीपी"]);
 
-  function negatedAt(text, start, end) {
+  // "iron aur calcium dono nahi di" denies both
+  const BOTH_DENIED = /^(?:aur|और) .{0,40}?(?:dono|दोनों|दोनो) (?:nahi|nahin|नहीं|नही)/;
+
+  function negatedAt(text, start, end, isMedicine) {
     const before = text.slice(0, start).trim().split(" ").pop();
     if (NEG_BEFORE.has(before)) return true;
     const keywords = [...Object.values(MEDS), ...Object.values(DANGER)].flat();
     // skip the rest of a partly matched word, then look at the next few words
     let rest = text.slice(end).replace(/^\S+/, "").trim();
+    // Medicines listed back to back ("iron calcium nahi di") share the denial
+    if (isMedicine) {
+      const next = Object.values(MEDS).flat().find((k) => rest.startsWith(k + " "));
+      if (next) rest = rest.slice(next.length).trim();
+    }
     for (let n = 0; n < 3 && rest; n++) {
       const word = rest.split(" ")[0];
+      if (BOTH_DENIED.test(rest)) return true;
       if (NEG_AFTER.has(word)) return true;
       if (NEG_STOP.has(word) || /\d/.test(word) || keywords.some((k) => rest.startsWith(k))) return false;
       rest = rest.slice(word.length).trim();
@@ -184,11 +196,11 @@
   }
 
   // "said": at least one mention is positive. "denied": at least one mention is negated.
-  function mention(text, list) {
+  function mention(text, list, isMedicine) {
     let said = false, denied = false;
     for (const k of list) {
       for (let i = text.indexOf(k); i !== -1; i = text.indexOf(k, i + 1)) {
-        if (negatedAt(text, i, i + k.length)) denied = true; else said = true;
+        if (negatedAt(text, i, i + k.length, isMedicine)) denied = true; else said = true;
       }
     }
     return { said, denied };
@@ -221,7 +233,7 @@
     const days = text.match(/(\d{1,2})\s*(din|दिन|days?)\s*(baad|बाद|me|में|later)/);
     if (days) { const d = new Date(t0); d.setDate(d.getDate() + Number(days[1])); return iso(d); }
     if (has(text, ["agle hafte", "अगले हफ्ते", "अगले हफ़्ते", "next week"])) { const d = new Date(t0); d.setDate(d.getDate() + 7); return iso(d); }
-    if (has(text, ["agli", "अगली", "next", "फिर"]) && has(text, KW.tomorrow)) { const d = new Date(t0); d.setDate(d.getDate() + 1); return iso(d); }
+    if (has(text, ["agli", "अगली", "next", "फिर", "phir"]) && has(text, KW.tomorrow)) { const d = new Date(t0); d.setDate(d.getDate() + 1); return iso(d); }
     return null;
   }
 
@@ -236,7 +248,7 @@
 
     // BP: "120 by 80", "120 बाय 80", or "bp 120 80"
     let bp = text.match(/(\d{2,4})\s*(?:by|बाय|बटा|बट्टा|upon|over|पर)\s*(\d{2,3})/);
-    if (!bp) bp = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर|blood pressure)\s*(\d{2,4})\s+(\d{2,3})/);
+    if (!bp) bp = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर|blood pressure)\s*(\d{2,4})\s+(?:(?:aur|और|and)\s+)?(\d{2,3})/);
     if (bp) { fields.bp_systolic = Number(bp[1]); fields.bp_diastolic = Number(bp[2]); }
     else {
       const single = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर)\s*(\d{2,4})/);
@@ -255,7 +267,7 @@
       MONTHS.some((names) => names.some((n) => new RegExp(`\\d{1,2}\\s*${n}(?=\\s|$)`).test(text)));
     // For medicines any denial wins: never record a dose that may not have been given
     for (const [med, words] of Object.entries(MEDS)) {
-      const { said, denied } = mention(text, words);
+      const { said, denied } = mention(text, words, true);
       if (denied) fields.medicines_denied.push(med); else if (said) fields.medicines.push(med);
     }
     // For danger signs one positive mention is enough: a missed alarm is worse than a false one
@@ -295,6 +307,9 @@
     return (f.bp_systolic != null && f.bp_systolic >= 140) || (f.bp_diastolic != null && f.bp_diastolic >= 90);
   }
 
+  const hasVisitData = (f) => Boolean(f.visit_type || f.pregnancy_month || f.bp_systolic || f.next_visit_date || f.invalid_date ||
+    f.medicines.length || f.medicines_denied.length || f.danger_signs.length);
+
   // Commands and yes/no answers
   function detectIntent(rawText) {
     const text = normalize(rawText);
@@ -305,7 +320,7 @@
     if (hasWord(KW.earnings)) return "earnings";
     if (hasWord(KW.schedule)) return hasWord(KW.tomorrow) ? "tomorrow" : "today";
     if (hasWord(KW.no) || hasWord(KW.but)) return "no";
-    if (hasWord(KW.yes)) return "yes";
+    if (hasWord(KW.yes) || text === "ji" || text === "जी") return "yes";
     return null;
   }
 
@@ -329,7 +344,7 @@
     return out;
   }
 
-  const api = { sanitizeAI, normalize, convertNumbers, similarity, matchBeneficiary, extractVisit, extractDate, implausible, missingFields, highBP, detectIntent, iso };
+  const api = { hasVisitData, sanitizeAI, normalize, convertNumbers, similarity, matchBeneficiary, extractVisit, extractDate, implausible, missingFields, highBP, detectIntent, iso };
   root.AshaParser = api;
   if (typeof module !== "undefined") module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
