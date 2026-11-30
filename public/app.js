@@ -157,22 +157,31 @@
   }
   function setChoices(items) {
     const box = $("choices"); box.innerHTML = "";
-    items.forEach(({ label, onClick, kind }) => { const b = document.createElement("button"); b.textContent = label; b.className = kind || ""; b.onclick = () => { voiceTurn = false; onClick(); }; box.appendChild(b); });
+    items.forEach(({ label, onClick, kind }) => { const b = document.createElement("button"); b.textContent = label; b.className = kind || ""; b.onclick = () => { voiceTurn = false; stopListening(); onClick(); }; box.appendChild(b); });
   }
   const yesNo = (yesLabel, noLabel, onYes, onNo) => setChoices([{ label: yesLabel, kind: "yes", onClick: onYes }, { label: noLabel, kind: "no", onClick: onNo }]);
 
   // ---------- Listening (browser speech recognition, Hindi) ----------
   const SR = native ? native.Recognition : window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null, listening = false, gotResult = false;
+  let rec = null, listening = false, gotResult = false, discard = false;
+  // closes the mic when the question it was opened for is over; anything half heard is thrown away
+  function stopListening() {
+    if (!rec || !listening) return;
+    discard = true; gotResult = true;
+    if (rec.abort) rec.abort(); else rec.stop();
+    setListening(false);
+  }
   if (SR) {
     rec = new SR();
     rec.lang = T().code; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
     rec.onresult = (e) => {
+      if (discard) return;
       const r = e.results[e.results.length - 1];
       $("liveText").textContent = "“" + r[0].transcript + "”";
       if (r.isFinal) { gotResult = true; voiceTurn = true; handleTranscript(r[0].transcript, r[0].confidence); }
     };
     rec.onerror = (e) => {
+      if (discard) return;
       gotResult = true; // the error message replaces the "no speech" message
       if (e.error === "no-speech") handleNoise();
       else if (e.error === "not-allowed") say(T().micPermission);
@@ -186,7 +195,7 @@
   function startListening() {
     if (!rec || listening) return;
     stopSpeaking();
-    gotResult = false; $("liveText").textContent = "";
+    gotResult = false; discard = false; $("liveText").textContent = "";
     try { rec.start(); setListening(true); } catch { /* already started */ }
   }
   $("micBtn").onclick = () => {
@@ -237,6 +246,7 @@
     if (match.status === "none" && ["earnings", "today", "tomorrow", "claim", "submit"].includes(intent)) return runCommand(intent);
     if (match.status === "none" && !P.hasVisitData(fields)) return say(T().notUnderstood);
     const draft = (state.draft = { fields, match });
+    switchTab("home"); // the visit is shown on the first screen, wherever it was spoken
     busy = true;
     try { await enrichWithAI(text); } finally { busy = false; }
     if (state.draft === draft) processDraft();
@@ -318,6 +328,7 @@
     return T().dangerWarning($("dangerText").textContent);
   }
   function dropDraft(keepDanger) {
+    stopListening();
     state.draft = null; state.mode = "idle"; setChoices([]); hideManual();
     $("visitCard").classList.add("hidden");
     $("checklist").classList.add("hidden");
@@ -754,7 +765,7 @@
     if (["ask_consent", "ask_name", "confirm_undo"].includes(state.mode)) return; // keep what is on screen
     if (state.mode === "confirm_value") { state.draft.fields.bp_systolic = null; return askField("bp"); }
     if (state.mode === "confirm") return; // save and cancel buttons are already showing
-    setChoices(dueToday().map((b) => ({ label: b.name, onClick: () => { state.draft = { fields: P.extractVisit("", [], today).fields, match: { status: "none" } }; chooseName(b.id); } })));
+    setChoices(dueToday().map((b) => ({ label: b.name, onClick: () => { switchTab("home"); state.draft = { fields: P.extractVisit("", [], today).fields, match: { status: "none" } }; chooseName(b.id); } })));
     $("typeBox").open = true;
   }
   function showManual(field) {
@@ -868,6 +879,7 @@
   function showAccount() {
     $("accountName").textContent = user ? `${user.name} (${user.phone}), ${UI().area} ${user.area}` : UI().guestAccount;
     $("signOut").textContent = user ? UI().signOut : UI().login;
+    $("topSignOut").textContent = user ? UI().signOut : UI().login;
   }
   window.addEventListener("online", sync);
   window.addEventListener("focus", () => { if (!state.draft && P.iso(new Date()) !== todayIso) location.reload(); });
@@ -914,6 +926,7 @@
     if (!V.VISITS[b.type]) return say(T().tellWork(b.name, noteFor(b)));
     const fields = { ...P.extractVisit("", [], today).fields, beneficiary_id: id, visit_type: b.type };
     state.draft = { fields, match: { status: "matched", id } };
+    switchTab("home");
     processDraft();
   }
   $("dueList").onclick = $("allPeople").onclick = (e) => { const b = e.target.closest("[data-visit]"); if (b) startVisit(b.dataset.visit); };
@@ -935,7 +948,15 @@
     if (act === "cancel") { dropDraft(); say(T().visitCancelled); }
   };
   $("checklist").onchange = (e) => { if (state.mode === "checklist" && e.target.dataset.n) setNumber(e.target.dataset.n, e.target.value.trim()); };
-  document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => { switchTab(t.dataset.tab); if (t.dataset.tab === "claim") sync(); }));
+  // moving to another screen closes the mic and drops a question that belonged to the old one
+  function openTab(name) {
+    stopListening(); voiceTurn = false;
+    if (state.mode === "confirm_submit" || state.mode === "confirm_undo") { stopSpeaking(); state.mode = "idle"; setChoices([]); $("reply").textContent = T().idle; }
+    if (!state.draft) { setChoices([]); showStep(); }
+    switchTab(name);
+    if (name === "claim") sync();
+  }
+  document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => openTab(t.dataset.tab)));
   $("startBtn").onclick = () => { voiceTurn = false; briefing(); };
   $("workerName").textContent = WORKER.name;
   $("testBadge").classList.toggle("hidden", !testRun);

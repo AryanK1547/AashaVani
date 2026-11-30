@@ -45,7 +45,7 @@
   $("haveAccount").onclick = () => show("login");
   $("authRole").onchange = showRole;
   $("guestBtn").onclick = () => App.guest();
-  $("signOut").onclick = () => App.signOut();
+  $("signOut").onclick = $("topSignOut").onclick = () => App.signOut();
   for (const [id, phone] of [["demoAsha", "9000000001"], ["demoAnm", "9000000002"], ["demoOfficer", "9000000003"]]) {
     $(id).onclick = () => enter("/api/login", { phone, password: "demo1234" });
   }
