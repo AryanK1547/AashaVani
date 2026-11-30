@@ -9,14 +9,14 @@
 </head>
 <body>
   <header class="top">
-    <div>
+    <div class="brand">
       <h1>ANM डैशबोर्ड <span class="sub">ANM / Supervisor</span></h1>
       <p class="tag">सिंक हुई विज़िट, खतरे के संकेत और क्लेम</p>
     </div>
   </header>
 
   <main>
-    <form id="keyForm" class="card typebox">
+    <form id="keyForm" class="card dashform">
       <label for="keyInput">एक्सेस कोड (access code)</label>
       <div class="row">
         <input id="keyInput" type="password" autocomplete="off" />
@@ -27,14 +27,14 @@
 
     <div id="board" class="hidden">
       <div class="tiles">
-        <div class="card tile"><span class="lbl">📋 इस महीने विज़िट</span><span id="tVisits" class="amt"></span></div>
-        <div class="card tile"><span class="lbl">⚠ खतरे वाली विज़िट</span><span id="tDanger" class="amt"></span></div>
-        <div class="card tile"><span class="lbl">✍ मंज़ूरी बाकी</span><span id="tClaimed" class="amt"></span></div>
-        <div class="card tile"><span class="lbl">✔ भुगतान हुआ</span><span id="tPaid" class="amt"></span></div>
+        <div class="card tile"><span class="lbl">इस महीने विज़िट</span><span id="tVisits" class="amt"></span></div>
+        <div class="card tile"><span class="lbl">खतरे वाली विज़िट</span><span id="tDanger" class="amt"></span></div>
+        <div class="card tile"><span class="lbl">मंज़ूरी बाकी</span><span id="tClaimed" class="amt"></span></div>
+        <div class="card tile"><span class="lbl">भुगतान हुआ</span><span id="tPaid" class="amt"></span></div>
       </div>
 
       <div class="card">
-        <h3>⚠ खतरे के संकेत</h3>
+        <h3>खतरे के संकेत</h3>
         <table class="tbl">
           <thead><tr><th>तारीख</th><th>नाम</th><th>संकेत</th><th>बीपी</th></tr></thead>
           <tbody id="dangerRows"></tbody>
@@ -42,7 +42,7 @@
       </div>
 
       <div class="card">
-        <h3>✍ क्लेम, मंज़ूरी बाकी</h3>
+        <h3>क्लेम, मंज़ूरी बाकी</h3>
         <table class="tbl">
           <thead><tr><th>तारीख</th><th>नाम</th><th>काम</th><th>₹</th><th>अनुमति</th></tr></thead>
           <tbody id="claimRows"></tbody>

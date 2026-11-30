@@ -41,21 +41,43 @@
   let hiVoice = null;
   function pickVoice() { const v = speechSynthesis.getVoices(); hiVoice = v.find((x) => x.lang === "hi-IN") || v.find((x) => x.lang.startsWith("hi")) || null; }
   if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  let lastReply = "", speechTurn = 0, voiceTurn = false; // voiceTurn: the ASHA last answered with the mic
   function say(text) {
+    lastReply = text;
     $("reply").textContent = text;
+    showStep();
+    speak(text);
+  }
+  function speak(text) {
     if (!("speechSynthesis" in window)) return;
+    const turn = ++speechTurn;
     speechSynthesis.cancel();
-    for (const sentence of text.split(/(?<=[।?!])\s+/)) {
+    const sentences = text.split(/(?<=[।?!])\s+/);
+    sentences.forEach((sentence, i) => {
       const u = new SpeechSynthesisUtterance(sentence);
       u.lang = "hi-IN"; u.rate = 0.95;
       if (hiVoice) u.voice = hiVoice;
+      // open the mic only after the last sentence of a question that is still current
+      if (i === sentences.length - 1) u.onend = () => { if (turn === speechTurn && voiceTurn && state.mode !== "idle" && $("autoListen").checked) startListening(); };
       speechSynthesis.speak(u);
-    }
+    });
+  }
+  function stopSpeaking() { speechTurn++; if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+
+  // Where the visit stands: 1 speak, 2 consent, 3 check, 4 saved
+  const STEP_OF = { ask_name: 1, ask_consent: 2, ask_field: 3, confirm_value: 3, confirm: 3 };
+  function showStep(done) {
+    const step = done || (state.draft ? STEP_OF[state.mode] : 0);
+    $("steps").classList.toggle("hidden", !step);
+    $("overview").classList.toggle("hidden", Boolean(state.draft));
+    Array.from($("steps").children).forEach((li, i) => { li.classList.toggle("now", i + 1 === step && !done); li.classList.toggle("past", i + 1 < step || Boolean(done)); });
+    if (step) $("scroll").scrollTop = 0;
   }
   function setChoices(items) {
     const box = $("choices"); box.innerHTML = "";
-    items.forEach(({ label, onClick }) => { const b = document.createElement("button"); b.textContent = label; b.onclick = onClick; box.appendChild(b); });
+    items.forEach(({ label, onClick, kind }) => { const b = document.createElement("button"); b.textContent = label; b.className = kind || ""; b.onclick = () => { voiceTurn = false; onClick(); }; box.appendChild(b); });
   }
+  const yesNo = (yesLabel, noLabel, onYes, onNo) => setChoices([{ label: yesLabel, kind: "yes", onClick: onYes }, { label: noLabel, kind: "no", onClick: onNo }]);
 
   // ---------- Listening (browser speech recognition, Hindi) ----------
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -66,28 +88,36 @@
     rec.onresult = (e) => {
       const r = e.results[e.results.length - 1];
       $("liveText").textContent = "“" + r[0].transcript + "”";
-      if (r.isFinal) { gotResult = true; handleTranscript(r[0].transcript, r[0].confidence); }
+      if (r.isFinal) { gotResult = true; voiceTurn = true; handleTranscript(r[0].transcript, r[0].confidence); }
     };
     rec.onerror = (e) => {
       gotResult = true; // the error message replaces the "no speech" message
       if (e.error === "no-speech") handleNoise();
       else if (e.error === "not-allowed") say("माइक की अनुमति दीजिए, फिर दोबारा दबाइए।");
       else if (e.error === "audio-capture") say("माइक नहीं मिला। नीचे लिखकर भेज सकती हैं।");
-      else if (e.error === "network") { say("आवाज़ पहचानने के लिए इंटरनेट चाहिए। अभी नीचे लिखकर भेजिए, रिकॉर्ड फ़ोन में सेव रहेगा।"); $("typeForm").closest("details").open = true; }
-      else if (e.error !== "aborted") { say("आवाज़ अभी नहीं चल रही। नीचे लिखकर भेजिए।"); $("typeForm").closest("details").open = true; }
+      else if (e.error === "network") { say("आवाज़ पहचानने के लिए इंटरनेट चाहिए। अभी नीचे लिखकर भेजिए, रिकॉर्ड फ़ोन में सेव रहेगा।"); $("typeBox").open = true; }
+      else if (e.error !== "aborted") { say("आवाज़ अभी नहीं चल रही। नीचे लिखकर भेजिए।"); $("typeBox").open = true; }
     };
     rec.onend = () => { setListening(false); if (!gotResult) handleNoise(); };
   } else {
     $("micHint").textContent = "इस ब्राउज़र में आवाज़ नहीं चलती - Chrome खोलिए, या नीचे लिखिए";
   }
   function setListening(on) { listening = on; $("micBtn").classList.toggle("listening", on); $("micHint").textContent = on ? "सुन रही हूँ... बोलिए" : "दबाइए और बोलिए"; }
-  $("micBtn").onclick = () => {
-    if (!rec) { $("typeForm").closest("details").open = true; return; }
-    if (listening) { gotResult = true; rec.stop(); return; } // stopping on purpose is not noise; speech already heard still arrives
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
+  function startListening() {
+    if (!rec || listening) return;
+    stopSpeaking();
     gotResult = false; $("liveText").textContent = "";
     try { rec.start(); setListening(true); } catch { /* already started */ }
+  }
+  $("micBtn").onclick = () => {
+    if (!rec) { $("typeBox").open = true; return; }
+    if (listening) { gotResult = true; voiceTurn = false; rec.stop(); return; } // stopping on purpose is not noise; speech already heard still arrives
+    startListening();
   };
+  $("repeatBtn").onclick = () => speak(lastReply || $("reply").textContent);
+  $("typeBtn").onclick = () => { voiceTurn = false; stopSpeaking(); $("typeBox").open = !$("typeBox").open; };
+  $("autoListen").checked = store.get("auto", true);
+  $("autoListen").onchange = () => store.set("auto", $("autoListen").checked);
 
   // ---------- Noise / silence handling ----------
   function handleNoise() {
@@ -116,7 +146,7 @@
       case "ask_consent": return answerConsent(intent);
       case "ask_field": return answerField(text);
       case "confirm_value": return answerImplausible(text, intent);
-      case "confirm_undo": return intent === "yes" ? undoLast() : (state.mode = "idle", say("ठीक है, कुछ नहीं हटाया।"));
+      case "confirm_undo": return intent === "yes" ? undoLast() : (state.mode = "idle", setChoices([]), say("ठीक है, कुछ नहीं हटाया।"));
       case "confirm": return answerConfirm(text, intent);
     }
 
@@ -181,7 +211,7 @@
     const f = state.draft.fields, name = byId(f.beneficiary_id).name;
     const warned = showDanger(f);
     say(`${warned}${name} से पूछिए: क्या उनकी सेहत की जानकारी दर्ज करके ANM के साथ साझा करें? हाँ या नहीं?`);
-    setChoices([{ label: "✔ हाँ, अनुमति दी", onClick: () => answerConsent("yes") }, { label: "✖ मना किया", onClick: () => answerConsent("no") }]);
+    yesNo("हाँ, अनुमति दी", "मना किया", () => answerConsent("yes"), () => answerConsent("no"));
   }
   function answerConsent(intent) {
     if (state.mode !== "ask_consent") return;
@@ -204,6 +234,7 @@
     state.draft = null; state.mode = "idle"; setChoices([]); hideManual();
     $("visitCard").classList.add("hidden");
     if (!keepDanger) $("dangerBanner").classList.add("hidden");
+    showStep();
   }
 
   function askName(optionIds, ambiguous) {
@@ -212,7 +243,7 @@
     say(!ambiguous ? "नाम समझ नहीं आया। किसके घर गई थीं?"
       : names.length > 1 ? `${names.join(" या ")}? कौन?` : `क्या ${names[0]}? “हाँ” या “रद्द” बोलिए।`);
     setChoices([...optionIds.map((id) => ({ label: byId(id).name, onClick: () => chooseName(id) })),
-      { label: "✖ इनमें से कोई नहीं", onClick: () => { dropDraft(); say("ठीक है, ये विज़िट दर्ज नहीं की।"); } }]);
+      { label: "इनमें से कोई नहीं", kind: "no", onClick: () => { dropDraft(); say("ठीक है, ये विज़िट दर्ज नहीं की।"); } }]);
   }
   function answerName(text) {
     const t = P.normalize(text);
@@ -266,6 +297,7 @@
     state.mode = "confirm_value"; state.pending = { issue };
     if (field === "bp_systolic" && value > 200 && value / 10 >= 70 && value / 10 <= 200) {
       state.pending.suggest = Math.round(value / 10);
+      yesNo("हाँ", "नहीं", () => answerImplausible("हाँ", "yes"), () => answerImplausible("नहीं", "no"));
       return say(`मैंने बीपी ${value} सुना। क्या ${state.pending.suggest} है?`);
     }
     if (field === "next_visit_date") { state.draft.fields.next_visit_date = null; return askField("next_visit_date", "ये तारीख बीत चुकी है। "); }
@@ -275,6 +307,7 @@
   }
   function answerImplausible(text, intent) {
     const { issue, suggest } = state.pending;
+    setChoices([]);
     if (intent === "yes" && suggest) { state.draft.fields[issue.field] = suggest; state.mode = "idle"; return processDraft([issue.field]); }
     const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number).filter((n) => n >= 70 && n <= 200);
     if (nums.length >= 2) state.draft.fields.bp_diastolic = nums[1];
@@ -300,6 +333,7 @@
     const f = state.draft.fields;
     state.mode = "confirm";
     renderVisitCard(f, changedKeys);
+    yesNo("हाँ, सेव करें", "रद्द करें", saveVisit, () => { dropDraft(); say("विज़िट रद्द कर दी।"); });
     const dangers = dangerList(f);
     let msg = readback(f, changedKeys);
     if (!changedKeys && sameToday(f)) msg = "आज की ये विज़िट पहले से दर्ज है, “हाँ” कहने पर बदल जाएगी। " + msg;
@@ -309,16 +343,16 @@
   }
   function renderVisitCard(f, changed = []) {
     const rows = [
-      ["👩 नाम", byId(f.beneficiary_id).name, "beneficiary_id"], ["📋 काम", TYPE_HI[f.visit_type], "visit_type"],
-      ["🤰 महीना", f.pregnancy_month ? f.pregnancy_month + " महीने" : "-", "pregnancy_month"],
-      ["❤ बीपी", f.bp_systolic ? `${f.bp_systolic}/${f.bp_diastolic ?? "?"}` : "-", "bp_systolic"],
-      ["💊 दवा", f.medicines.map((m) => MED_HI[m]).join(", ") || "-", "medicines"],
-      ["📅 अगली विज़िट", f.next_visit_date ? fmtDate(f.next_visit_date) : "-", "next_visit_date"],
-      ["💰 प्रोत्साहन", rupee(RATES[f.visit_type].amount), "x"],
+      ["user", "नाम", byId(f.beneficiary_id).name, "beneficiary_id"], ["clipboard", "काम", TYPE_HI[f.visit_type], "visit_type"],
+      ["calendar", "महीना", f.pregnancy_month ? f.pregnancy_month + " महीने" : "-", "pregnancy_month"],
+      ["heart", "बीपी", f.bp_systolic ? `${f.bp_systolic}/${f.bp_diastolic ?? "?"}` : "-", "bp_systolic"],
+      ["pill", "दवा", f.medicines.map((m) => MED_HI[m]).join(", ") || "-", "medicines"],
+      ["calendar", "अगली विज़िट", f.next_visit_date ? fmtDate(f.next_visit_date) : "-", "next_visit_date"],
+      ["wallet", "प्रोत्साहन", rupee(RATES[f.visit_type].amount), "x"],
     ];
-    $("visitFields").innerHTML = rows.map(([k, v, key]) => `<dt>${k}</dt><dd class="${(changed || []).includes(key) ? "changed" : ""}">${v}</dd>`).join("");
+    $("visitFields").innerHTML = rows.map(([icon, k, v, key]) => `<div class="f"><dt><svg class="ic"><use href="#i-${icon}"/></svg>${k}</dt><dd class="${(changed || []).includes(key) ? "changed" : ""}">${v}</dd></div>`).join("");
     $("visitCard").classList.remove("hidden");
-    $("confirmState").textContent = "पुष्टि बाकी - बोलिए “हाँ” या “नहीं, ...”";
+    $("confirmState").textContent = "पुष्टि बाकी";
   }
   // Corrections always win over "yes"
   function answerConfirm(text, intent) {
@@ -361,9 +395,11 @@
     const stored = persist();
     dropDraft();
     renderAll(); sync();
+    voiceTurn = false;
     const s = totals();
     if (!stored) return say("ध्यान दीजिए: फ़ोन में सेव नहीं हो पाया। ऐप बंद मत कीजिए, जगह खाली कीजिए या ANM को बताइए।");
     say(`${existing ? "विज़िट बदल दी।" : "विज़िट जुड़ गई।"} इस महीने ${rupee(s.earned)} कमाए, ${rupee(s.pending)} का क्लेम बाकी है।`);
+    showStep(4);
   }
 
   const lastToday = () => [...live()].reverse().find((r) => r.date === todayIso);
@@ -374,10 +410,11 @@
     const last = lastToday();
     if (!last) return say("आज की कोई विज़िट हटाने के लिए नहीं है।");
     state.mode = "confirm_undo";
+    yesNo("हाँ, हटाएँ", "नहीं", undoLast, () => { state.mode = "idle"; setChoices([]); say("ठीक है, कुछ नहीं हटाया।"); });
     say(`पिछली विज़िट, ${byId(last.beneficiaryId).name}, हटा दूँ? हाँ या नहीं?`);
   }
   function undoLast() {
-    state.mode = "idle";
+    state.mode = "idle"; setChoices([]);
     const removed = lastToday();
     if (!removed) return;
     touch(removed, { deleted: true, fields: {} });
@@ -428,9 +465,9 @@
     if (state.mode === "ask_field") return showManual(state.pending.field);
     if (["ask_consent", "ask_name", "confirm_undo"].includes(state.mode)) return; // keep what is on screen
     if (state.mode === "confirm_value") { state.draft.fields.bp_systolic = null; return askField("bp"); }
-    if (state.mode === "confirm") return setChoices([{ label: "✔ हाँ, सही है", onClick: saveVisit }, { label: "✖ रद्द", onClick: () => askUndo() }]);
+    if (state.mode === "confirm") return; // save and cancel buttons are already showing
     setChoices(dueToday().map((b) => ({ label: b.name, onClick: () => { state.draft = { fields: P.extractVisit("", [], today).fields, match: { status: "none" } }; chooseName(b.id); } })));
-    $("typeForm").closest("details").open = true;
+    $("typeBox").open = true;
   }
   function showManual(field) {
     const body = $("manualBody");
@@ -502,7 +539,10 @@
     $("lEarned").textContent = rupee(s.earned); $("lClaimed").textContent = rupee(s.claimed); $("lPaid").textContent = rupee(s.paid);
     const due = BENEFICIARIES.filter((b) => state.due[b.id] <= todayIso || state.doneToday.includes(b.id));
     $("dueCount").textContent = `(${dueToday().length} बाकी)`;
-    $("dueList").innerHTML = due.map((b) => `<li class="${state.doneToday.includes(b.id) ? "done" : ""}"><span>${b.name}</span><span>${b.note}</span></li>`).join("") || "<li>आज कोई विज़िट नहीं</li>";
+    $("dueList").innerHTML = due.map((b) => {
+      const done = state.doneToday.includes(b.id);
+      return `<li class="${done ? "done" : ""}"><span class="avatar">${done ? "✓" : b.name.charAt(0)}</span><span class="who"><b>${b.name}</b><small>${b.note}</small></span><span class="st ${done ? "paid" : "pending"}">${done ? "हो गया" : "बाकी"}</span></li>`;
+    }).join("") || "<li>आज कोई विज़िट नहीं</li>";
     $("ledgerRows").innerHTML = [...thisMonth()].reverse().map((r) =>
       `<tr><td>${fmtDate(r.date)}</td><td>${byId(r.beneficiaryId).name}</td><td>${TYPE_HI[r.visit_type]}</td><td>${r.amount}</td>
        <td><span class="st ${r.status}">${STATUS_HI[r.status]}</span>${r.status === "claimed" ? ` <button class="ghost" data-pay="${r.id}" style="padding:2px 8px;font-size:13px">मिला ✔</button>` : ""}</td></tr>`).join("");
@@ -518,31 +558,30 @@
   function switchTab(name) {
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
     document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + name));
+    $("scroll").scrollTop = 0;
   }
 
   // ---------- Wiring ----------
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => switchTab(t.dataset.tab)));
-  $("startBtn").onclick = () => { $("startCard").classList.add("hidden"); briefing(); };
-  $("saveBtn").onclick = saveVisit;
-  $("cancelBtn").onclick = () => { dropDraft(); say("विज़िट रद्द कर दी।"); };
+  $("startBtn").onclick = () => { voiceTurn = false; briefing(); };
+  $("workerName").textContent = WORKER.name;
   $("callAnm").href = "tel:" + WORKER.anmPhone;
   $("makeClaim").onclick = makeClaim;
   $("printClaim").onclick = () => window.print();
   $("speakLedger").onclick = () => runCommand("earnings");
-  $("typeForm").onsubmit = (e) => { e.preventDefault(); const v = $("typeInput").value; $("typeInput").value = ""; $("liveText").textContent = "“" + v + "”"; handleTranscript(v, 1); };
+  $("typeForm").onsubmit = (e) => { e.preventDefault(); voiceTurn = false; $("typeBox").open = false; const v = $("typeInput").value; $("typeInput").value = ""; $("liveText").textContent = "“" + v + "”"; handleTranscript(v, 1); };
   const SAMPLES = [
     "रेखा देवी आठ महीना बीपी 120 बाय 80 आयरन की गोली दी अगली विज़िट 15 दिसंबर",
     "Sunita Devi paanch mahina iron di", "रेखा सात महीना बीपी 110 बाय 70", "Rekha Devi 8 mahina BP 1200 by 80",
     "रेखा देवी आठ महीना बीपी 150 बाय 100 खून आ रहा है", "रमेश यादव टीबी की दवा खिलाई", "मीना देवी के बच्चे को पेंटा का टीका लगाया",
     "हाँ सही है", "नहीं, बीपी 130 बाय 85 था", "मेरा पैसा कितना बना", "कल किसके घर जाना है", "क्लेम फॉर्म बनाओ", "पिछला हटाओ",
   ];
-  SAMPLES.forEach((s) => { const b = document.createElement("button"); b.textContent = s; b.onclick = () => { $("liveText").textContent = "“" + s + "”"; handleTranscript(s, 1); }; $("samples").appendChild(b); });
+  SAMPLES.forEach((s) => { const b = document.createElement("button"); b.textContent = s; b.onclick = () => { voiceTurn = false; $("typeBox").open = false; $("liveText").textContent = "“" + s + "”"; handleTranscript(s, 1); }; $("samples").appendChild(b); });
 
   fetch("/api/config").then((r) => r.json()).then((c) => {
     state.llm = c.llmEnabled;
     $("aiNote").classList.toggle("hidden", !c.llmEnabled);
-    $("aiBadge").textContent = c.llmEnabled ? "AI: on" : "AI key not set - built-in parser";
-    $("aiBadge").className = "badge " + (c.llmEnabled ? "ok" : "muted");
+    $("aiBadge").classList.toggle("hidden", !c.llmEnabled);
   }).catch(() => {});
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

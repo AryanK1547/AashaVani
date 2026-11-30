@@ -1,5 +1,14 @@
 # AshaVaani session log
 
+## 2026-11-30 - Redesigned the ASHA screen
+
+**Done:**
+- Phone layout with a voice dock (reply, answer buttons and mic always visible), drawn icons, new colours, step indicator, compact record card, redesigned today list. Dashboard uses the same style.
+- Repeat button; optional listen-after-question for voice turns; developer AI badge hidden when AI is off.
+- Verified: `npm test`; headless Chrome screenshots at 390x780 and 360x640 with no console errors. **Not verified:** microphone, spoken replies, auto-listen, printing, a real phone.
+
+**Pending:** Decide on an Android app (suggested: Capacitor around the same screens with native Hindi speech plugins; keep the web server and dashboard). Earnings and claim screens are restyled only.
+
 ## 2026-11-30 - Code hardening pass
 
 **Done:**

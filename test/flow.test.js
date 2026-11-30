@@ -24,7 +24,7 @@ function openPage(storage = {}) {
     const e = {
       textContent: "", value: "", children: [], dataset: {}, style: {}, open: false,
       classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c), toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c)) },
-      appendChild(c) { this.children.push(c); }, closest: () => el(), querySelectorAll: () => [],
+      appendChild(c) { this.children.push(c); }, querySelectorAll: () => [],
     };
     return Object.defineProperty(e, "innerHTML", { get: () => html, set: (v) => { html = v; e.children = []; } });
   };
