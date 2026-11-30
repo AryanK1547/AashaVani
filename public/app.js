@@ -1,0 +1,515 @@
+// AshaVaani app: voice loop, conversation state machine, ledger and claim form.
+(function () {
+  const P = window.AshaParser;
+  const { RATES, BENEFICIARIES, WORKER, seedHistory } = window.ASHA_DATA;
+  const $ = (id) => document.getElementById(id);
+  const HI_MONTHS = ["जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"];
+  const MED_HI = { IFA: "आयरन की गोली", calcium: "कैल्शियम", TB_dose: "टीबी की दवा", ORS: "ओआरएस", vaccine: "टीका" };
+  const DANGER_HI = { bleeding: "खून आना", "high fever": "तेज़ बुखार", swelling: "सूजन", "baby not feeding": "बच्चा दूध नहीं पी रहा", "breathing difficulty": "साँस की तकलीफ़", "fits / unconscious": "दौरा / बेहोशी", "high BP": "बीपी बहुत ज़्यादा" };
+  const TYPE_HI = { ANC: "गर्भवती जाँच", newborn: "नवजात भ्रमण", vaccination: "टीकाकरण", TB: "टीबी दवा" };
+
+  // ---------- State (saved in localStorage so it works offline) ----------
+  const today = new Date();
+  const todayIso = P.iso(today);
+  const addDays = (n) => { const d = new Date(today); d.setDate(d.getDate() + n); return P.iso(d); };
+  const store = {
+    get(k, fallback) { try { const v = localStorage.getItem("asha_" + k); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
+    set(k, v) { try { localStorage.setItem("asha_" + k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+  };
+  const state = {
+    records: store.get("records", null) || seedHistory(today),
+    due: store.get("due", null) || Object.fromEntries(BENEFICIARIES.map((b) => [b.id, addDays(b.dueOffset)])),
+    doneToday: store.get("done_" + todayIso, []),
+    consent: store.get("consent", {}), // beneficiary id -> date permission was given
+    mode: "idle", // idle | ask_name | ask_consent | ask_field | confirm_value | confirm | confirm_undo
+    draft: null, pending: null, fails: 0, llm: false,
+  };
+  const persist = () => { store.set("records", state.records); store.set("due", state.due); store.set("done_" + todayIso, state.doneToday); store.set("consent", state.consent); };
+  const live = () => state.records.filter((r) => !r.deleted); // deleted visits stay only so the server learns of it
+  const byId = (id) => BENEFICIARIES.find((b) => b.id === id);
+  const fmtDate = (isoStr) => { const d = new Date(isoStr + "T00:00:00"); return `${d.getDate()} ${HI_MONTHS[d.getMonth()]}`; };
+  const rupee = (n) => "₹" + n.toLocaleString("en-IN");
+
+  // ---------- Speaking back (text-to-speech + on-screen bubble) ----------
+  let hiVoice = null;
+  function pickVoice() { const v = speechSynthesis.getVoices(); hiVoice = v.find((x) => x.lang === "hi-IN") || v.find((x) => x.lang.startsWith("hi")) || null; }
+  if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  function say(text) {
+    $("reply").textContent = text;
+    if (!("speechSynthesis" in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "hi-IN"; u.rate = 0.95;
+    if (hiVoice) u.voice = hiVoice;
+    speechSynthesis.speak(u);
+  }
+  function setChoices(items) {
+    const box = $("choices"); box.innerHTML = "";
+    items.forEach(({ label, onClick }) => { const b = document.createElement("button"); b.textContent = label; b.onclick = onClick; box.appendChild(b); });
+  }
+
+  // ---------- Listening (browser speech recognition, Hindi) ----------
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, listening = false, gotResult = false;
+  if (SR) {
+    rec = new SR();
+    rec.lang = "hi-IN"; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
+    rec.onresult = (e) => {
+      const r = e.results[e.results.length - 1];
+      $("liveText").textContent = "“" + r[0].transcript + "”";
+      if (r.isFinal) { gotResult = true; handleTranscript(r[0].transcript, r[0].confidence); }
+    };
+    rec.onerror = (e) => {
+      gotResult = true; // the error message replaces the "no speech" message
+      if (e.error === "no-speech") handleNoise();
+      else if (e.error === "not-allowed") say("माइक की अनुमति दीजिए, फिर दोबारा दबाइए।");
+      else if (e.error === "audio-capture") say("माइक नहीं मिला। नीचे लिखकर भेज सकती हैं।");
+      else if (e.error === "network") { say("आवाज़ पहचानने के लिए इंटरनेट चाहिए। अभी नीचे लिखकर भेजिए, रिकॉर्ड फ़ोन में सेव रहेगा।"); $("typeForm").closest("details").open = true; }
+    };
+    rec.onend = () => { setListening(false); if (!gotResult) handleNoise(); };
+  } else {
+    $("micHint").textContent = "इस ब्राउज़र में आवाज़ नहीं चलती - Chrome खोलिए, या नीचे लिखिए";
+  }
+  function setListening(on) { listening = on; $("micBtn").classList.toggle("listening", on); $("micHint").textContent = on ? "सुन रही हूँ... बोलिए" : "दबाइए और बोलिए"; }
+  $("micBtn").onclick = () => {
+    if (!rec) { $("typeForm").closest("details").open = true; return; }
+    if (listening) { rec.stop(); return; }
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    gotResult = false; $("liveText").textContent = "";
+    try { rec.start(); setListening(true); } catch { /* already started */ }
+  };
+
+  // ---------- Noise / silence handling ----------
+  function handleNoise() {
+    state.fails++;
+    if (state.fails >= 2) {
+      say("आवाज़ फिर साफ़ नहीं आई। नीचे बटन से चुन लीजिए।");
+      showManualFallback();
+    } else {
+      say("आवाज़ साफ़ नहीं आई। फ़ोन मुँह के पास लाकर दोबारा बोलिए।");
+    }
+  }
+
+  // ---------- Main conversation loop ----------
+  async function handleTranscript(text, confidence) {
+    if (!text || !text.trim() || (confidence > 0 && confidence < 0.6)) return handleNoise();
+    state.fails = 0;
+    hideManual();
+    const intent = P.detectIntent(text);
+
+    if (intent === "undo" && state.mode !== "confirm_undo") return askUndo();
+
+    switch (state.mode) {
+      case "ask_name": return answerName(text);
+      case "ask_consent": return answerConsent(intent);
+      case "ask_field": return answerField(text);
+      case "confirm_value": return answerImplausible(text, intent);
+      case "confirm_undo": return intent === "yes" ? undoLast() : (state.mode = "idle", say("ठीक है, कुछ नहीं हटाया।"));
+      case "confirm": return answerConfirm(text, intent);
+    }
+
+    // idle: is this a visit note or a command?
+    const { fields, match } = P.extractVisit(text, BENEFICIARIES, today);
+    if (match.status === "none" && ["earnings", "today", "tomorrow", "claim"].includes(intent)) return runCommand(intent);
+    state.draft = { fields, match, transcript: text };
+    await enrichWithAI(text);
+    processDraft();
+  }
+
+  // Optional AI: only fills fields the built-in parser left empty.
+  async function enrichWithAI(text) {
+    if (!state.llm) return;
+    try {
+      const ctrl = new AbortController(); setTimeout(() => ctrl.abort(), 4000);
+      const r = await fetch("/api/extract", {
+        method: "POST", headers: apiHeaders(), signal: ctrl.signal,
+        body: JSON.stringify({ transcript: text, beneficiaries: BENEFICIARIES.map((b) => b.roman) }),
+      });
+      if (!r.ok) return;
+      const { fields: raw } = await r.json();
+      const f = state.draft.fields;
+      // The AI may only suggest a name. The ASHA still chooses it.
+      if (!f.beneficiary_id && raw && raw.beneficiary_name) {
+        const x = BENEFICIARIES.find((y) => y.roman.toLowerCase() === String(raw.beneficiary_name).toLowerCase());
+        if (x) state.draft.match = { status: "ambiguous", options: [x.id] };
+      }
+      const ai = P.sanitizeAI(raw, text);
+      for (const k of ["visit_type", "pregnancy_month", "bp_systolic", "bp_diastolic", "next_visit_date"]) if (f[k] == null && ai[k] != null) f[k] = ai[k];
+      if (!f.medicines.length && ai.medicines) f.medicines = ai.medicines;
+    } catch { /* timeout or offline: keep the built-in result */ }
+  }
+
+  function processDraft(changedKeys) {
+    const d = state.draft, f = d.fields;
+    // 1. Who was visited?
+    if (!f.beneficiary_id) {
+      const opts = d.match.status === "ambiguous" ? d.match.options : dueToday().map((b) => b.id).slice(0, 4);
+      return askName(opts, d.match.status === "ambiguous");
+    }
+    if (!f.visit_type) f.visit_type = byId(f.beneficiary_id).type;
+    if (!state.consent[f.beneficiary_id]) return askConsent();
+    // 2. Anything that sounds misheard?
+    const issues = P.implausible(f, today);
+    if (issues.length) return askImplausible(issues[0]);
+    if (f.invalid_date) { f.invalid_date = false; return askField("next_visit_date", "ये तारीख कैलेंडर में नहीं है। "); }
+    // 3. Anything required that is missing?
+    const missing = P.missingFields(f);
+    if (missing.length) return askField(missing[0]);
+    // 4. Read back for confirmation (with danger alert first if needed)
+    showConfirm(changedKeys);
+  }
+
+  // Spoken permission, asked once per beneficiary before anything is saved
+  function askConsent() {
+    state.mode = "ask_consent";
+    const f = state.draft.fields, name = byId(f.beneficiary_id).name;
+    const warned = showDanger(f);
+    say(`${warned}${name} से पूछिए: क्या उनकी सेहत की जानकारी दर्ज करके ANM के साथ साझा करें? हाँ या नहीं?`);
+    setChoices([{ label: "✔ हाँ, अनुमति दी", onClick: () => answerConsent("yes") }, { label: "✖ मना किया", onClick: () => answerConsent("no") }]);
+  }
+  function answerConsent(intent) {
+    if (state.mode !== "ask_consent") return;
+    if (intent === "yes") {
+      state.consent[state.draft.fields.beneficiary_id] = todayIso; persist();
+      setChoices([]); state.mode = "idle"; return processDraft();
+    }
+    if (intent === "no") { const warned = showDanger(state.draft.fields); dropDraft(true); return say(warned + "ठीक है, कुछ दर्ज नहीं किया।"); }
+    say("अनुमति के लिए “हाँ” या “नहीं” बोलिए।");
+  }
+  // A danger sign is shown even if nothing gets saved
+  function showDanger(f) {
+    const dangers = dangerList(f);
+    $("dangerBanner").classList.toggle("hidden", !dangers.length);
+    if (!dangers.length) return "";
+    $("dangerText").textContent = dangers.map((d) => DANGER_HI[d] || d).join(", ");
+    return `ध्यान दीजिए, ये खतरे का संकेत है: ${$("dangerText").textContent}। ANM को अभी फ़ोन कीजिए। `;
+  }
+  function dropDraft(keepDanger) {
+    state.draft = null; state.mode = "idle"; setChoices([]); hideManual();
+    $("visitCard").classList.add("hidden");
+    if (!keepDanger) $("dangerBanner").classList.add("hidden");
+  }
+
+  function askName(optionIds, ambiguous) {
+    state.mode = "ask_name"; state.pending = { options: optionIds };
+    const names = optionIds.map((id) => byId(id).name);
+    say(!ambiguous ? "नाम समझ नहीं आया। किसके घर गई थीं?"
+      : names.length > 1 ? `${names.join(" या ")}? कौन?` : `क्या ${names[0]}? “हाँ” या “रद्द” बोलिए।`);
+    setChoices([...optionIds.map((id) => ({ label: byId(id).name, onClick: () => chooseName(id) })),
+      { label: "✖ इनमें से कोई नहीं", onClick: () => { dropDraft(); say("ठीक है, ये विज़िट दर्ज नहीं की।"); } }]);
+  }
+  function answerName(text) {
+    const t = P.normalize(text);
+    const opts = state.pending.options;
+    if (/(रद्द|radd|cancel|कोई नहीं|koi nahi)/.test(t)) { dropDraft(); return say("ठीक है, ये विज़िट दर्ज नहीं की।"); }
+    if (opts.length === 1 && P.detectIntent(text) === "yes") return chooseName(opts[0]);
+    if (/(pehla|पहला|पहली|first)/.test(t)) return chooseName(opts[0]);
+    if (/(doosra|dusra|दूसरा|दूसरी|second)/.test(t) && opts[1]) return chooseName(opts[1]);
+    const m = P.matchBeneficiary(P.convertNumbers(text), BENEFICIARIES);
+    if (m.status === "matched") return chooseName(m.id);
+    const words = t.split(" ");
+    // a surname picks someone only if exactly one option has it ("देवी" is shared by many)
+    const hits = opts.filter((id) => byId(id).aliases.some((a) => words.includes(a.split(" ").pop())));
+    if (hits.length === 1 && m.status === "none") return chooseName(hits[0]);
+    say("फिर से नाम बोलिए, या नीचे बटन दबाइए।");
+  }
+  function chooseName(id) {
+    setChoices([]);
+    state.draft.fields.beneficiary_id = id; state.draft.match = { status: "matched", id };
+    state.mode = "idle"; processDraft();
+  }
+
+  const FIELD_Q = { bp: "बीपी कितना था?", pregnancy_month: "कितने महीने की गर्भवती हैं?", next_visit_date: "अगली विज़िट कब है?" };
+  function askField(field, prefix = "") {
+    state.mode = "ask_field"; state.pending = { field };
+    say(prefix + FIELD_Q[field]);
+    if (state.fails >= 2) showManual(field);
+  }
+  function answerField(text) {
+    const { field } = state.pending, f = state.draft.fields;
+    const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number);
+    if (field === "bp") {
+      const ex = P.extractVisit("बीपी " + text, [], today).fields;
+      if (ex.bp_systolic && ex.bp_diastolic) { f.bp_systolic = ex.bp_systolic; f.bp_diastolic = ex.bp_diastolic; }
+      else if (nums.length >= 2) { f.bp_systolic = nums[0]; f.bp_diastolic = nums[1]; }
+      else return say("दोनों नंबर बोलिए, जैसे: 120 बाय 80");
+    } else if (field === "pregnancy_month") {
+      if (!nums.length) return say("महीना नंबर में बोलिए, जैसे: सात महीना");
+      f.pregnancy_month = nums[0];
+    } else if (field === "next_visit_date") {
+      const date = P.extractDate(P.convertNumbers(text), today);
+      if (!date) return say("तारीख बोलिए, जैसे: 15 दिसंबर");
+      f.next_visit_date = date;
+    }
+    state.mode = "idle"; processDraft([field === "bp" ? "bp_systolic" : field]);
+  }
+
+  function askImplausible(issue) {
+    const { field, value } = issue;
+    state.mode = "confirm_value"; state.pending = { issue };
+    if (field === "bp_systolic" && value > 200 && value / 10 >= 70 && value / 10 <= 200) {
+      state.pending.suggest = Math.round(value / 10);
+      return say(`मैंने बीपी ${value} सुना। क्या ${state.pending.suggest} है?`);
+    }
+    if (field === "next_visit_date") { state.draft.fields.next_visit_date = null; return askField("next_visit_date", "ये तारीख बीत चुकी है। "); }
+    if (field === "pregnancy_month") { state.draft.fields.pregnancy_month = null; return askField("pregnancy_month", `महीना ${value} सुना, ये 1 से 9 के बीच होना चाहिए। `); }
+    state.draft.fields.bp_systolic = null; state.draft.fields.bp_diastolic = null;
+    askField("bp", `बीपी ${value} सही नहीं लगता। `);
+  }
+  function answerImplausible(text, intent) {
+    const { issue, suggest } = state.pending;
+    if (intent === "yes" && suggest) { state.draft.fields[issue.field] = suggest; state.mode = "idle"; return processDraft([issue.field]); }
+    const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number).filter((n) => n >= 70 && n <= 200);
+    if (nums.length >= 2) state.draft.fields.bp_diastolic = nums[1];
+    if (nums.length) { state.draft.fields.bp_systolic = nums[0]; state.mode = "idle"; return processDraft(["bp_systolic"]); }
+    state.draft.fields.bp_systolic = null; askField("bp", "ठीक है। ");
+  }
+
+  // ---------- Read back + confirm ----------
+  function readback(f, keys) {
+    const parts = [];
+    const want = (k) => !keys || keys.includes(k);
+    if (!keys) parts.push(byId(f.beneficiary_id).name);
+    if (want("pregnancy_month") && f.pregnancy_month) parts.push(`${f.pregnancy_month} महीने`);
+    if ((want("bp_systolic") || want("bp_diastolic")) && f.bp_systolic) parts.push(`बीपी ${f.bp_systolic} बाय ${f.bp_diastolic ?? "?"}`);
+    if (want("medicines") && f.medicines.length) parts.push(f.medicines.map((m) => MED_HI[m]).join(", ") + " दी");
+    if (want("next_visit_date") && f.next_visit_date) parts.push(`अगली विज़िट ${fmtDate(f.next_visit_date)}`);
+    if (!keys && !f.medicines.length && f.visit_type) parts.push(TYPE_HI[f.visit_type]);
+    return parts.join(", ") + "। सही है?";
+  }
+  function dangerList(f) { const list = [...f.danger_signs]; if (P.highBP(f)) list.push("high BP"); return list; }
+
+  function showConfirm(changedKeys) {
+    const f = state.draft.fields;
+    state.mode = "confirm";
+    renderVisitCard(f, changedKeys);
+    const dangers = dangerList(f);
+    let msg = readback(f, changedKeys);
+    const warned = showDanger(f);
+    if (dangers.length && !changedKeys) msg = warned + msg;
+    say(msg);
+  }
+  function renderVisitCard(f, changed = []) {
+    const rows = [
+      ["👩 नाम", byId(f.beneficiary_id).name, "beneficiary_id"], ["📋 काम", TYPE_HI[f.visit_type], "visit_type"],
+      ["🤰 महीना", f.pregnancy_month ? f.pregnancy_month + " महीने" : "-", "pregnancy_month"],
+      ["❤ बीपी", f.bp_systolic ? `${f.bp_systolic}/${f.bp_diastolic ?? "?"}` : "-", "bp_systolic"],
+      ["💊 दवा", f.medicines.map((m) => MED_HI[m]).join(", ") || "-", "medicines"],
+      ["📅 अगली विज़िट", f.next_visit_date ? fmtDate(f.next_visit_date) : "-", "next_visit_date"],
+      ["💰 प्रोत्साहन", rupee(RATES[f.visit_type].amount), "x"],
+    ];
+    $("visitFields").innerHTML = rows.map(([k, v, key]) => `<dt>${k}</dt><dd class="${(changed || []).includes(key) ? "changed" : ""}">${v}</dd>`).join("");
+    $("visitCard").classList.remove("hidden");
+    $("confirmState").textContent = "पुष्टि बाकी - बोलिए “हाँ” या “नहीं, ...”";
+  }
+  // Corrections always win over "yes"
+  function answerConfirm(text, intent) {
+    const { fields: ex, match } = P.extractVisit(text, BENEFICIARIES, today);
+    const f = state.draft.fields, changed = [];
+    for (const k of ["pregnancy_month", "bp_systolic", "bp_diastolic", "next_visit_date"]) if (ex[k] != null && ex[k] !== f[k]) { f[k] = ex[k]; changed.push(k); }
+    const meds = (ex.medicines.length ? ex.medicines : f.medicines).filter((m) => !ex.medicines_denied.includes(m));
+    if (meds.join() !== f.medicines.join()) { f.medicines = meds; changed.push("medicines"); }
+    if (ex.beneficiary_id && ex.beneficiary_id !== f.beneficiary_id) { f.beneficiary_id = ex.beneficiary_id; changed.push("beneficiary_id"); }
+    if (ex.invalid_date) f.invalid_date = true;
+    if (changed.length || f.invalid_date) return processDraft(changed);
+    if (match.status === "ambiguous" && !match.options.includes(f.beneficiary_id)) return askName(match.options, true);
+    if (intent === "no") return say("क्या बदलना है? जैसे: बीपी 130 बाय 85");
+    // "yes" with a number we could not place is not safe to save
+    const heard = (P.convertNumbers(text).match(/\d{2,}/g) || []).map(Number);
+    const known = [f.pregnancy_month, f.bp_systolic, f.bp_diastolic, Number((f.next_visit_date || "").slice(8))];
+    if (intent === "yes" && heard.every((n) => known.includes(n))) return saveVisit();
+    say("पहले इस विज़िट की पुष्टि कीजिए: “हाँ” या “नहीं”।");
+  }
+
+  function saveVisit() {
+    if (!state.draft || state.mode !== "confirm") return;
+    const { invalid_date, medicines_denied, ...f } = state.draft.fields;
+    const recd = {
+      id: "r" + Date.now() + Math.random().toString(36).slice(2, 8), beneficiaryId: f.beneficiary_id, visit_type: f.visit_type, date: todayIso,
+      amount: RATES[f.visit_type].amount, status: "pending", synced: false, updatedAt: Date.now(),
+      consentDate: state.consent[f.beneficiary_id], confirmedAt: new Date().toISOString(),
+      prevDue: state.due[f.beneficiary_id],
+      fields: { ...f, danger: dangerList(f) }, // transcript and audio are NOT stored
+    };
+    state.records.push(recd);
+    state.due[f.beneficiary_id] = f.next_visit_date || addDays(30);
+    if (!state.doneToday.includes(f.beneficiary_id)) state.doneToday.push(f.beneficiary_id);
+    persist();
+    dropDraft();
+    renderAll(); sync();
+    const s = totals();
+    say(`विज़िट जुड़ गई। इस महीने ${rupee(s.earned)} कमाए, ${rupee(s.pending)} का क्लेम बाकी है।`);
+  }
+
+  const lastToday = () => [...live()].reverse().find((r) => r.date === todayIso);
+  // Every change to a saved record is queued for the server again
+  function touch(r, changes) { Object.assign(r, changes, { synced: false, updatedAt: Math.max(Date.now(), (r.updatedAt || 0) + 1) }); }
+  function askUndo() {
+    if (state.draft) { dropDraft(); return say("ठीक है, ये विज़िट रद्द कर दी।"); }
+    const last = lastToday();
+    if (!last) return say("आज की कोई विज़िट हटाने के लिए नहीं है।");
+    state.mode = "confirm_undo";
+    say(`पिछली विज़िट, ${byId(last.beneficiaryId).name}, हटा दूँ? हाँ या नहीं?`);
+  }
+  function undoLast() {
+    state.mode = "idle";
+    const removed = lastToday();
+    if (!removed) return;
+    touch(removed, { deleted: true, fields: {} });
+    const id = removed.beneficiaryId;
+    if (!live().some((r) => r.date === todayIso && r.beneficiaryId === id)) state.doneToday = state.doneToday.filter((x) => x !== id);
+    if (removed.prevDue) state.due[id] = removed.prevDue;
+    persist(); renderAll(); sync();
+    say(`${byId(id).name} की विज़िट हटा दी।`);
+  }
+
+  // ---------- Commands ----------
+  function runCommand(intent) {
+    if (intent === "earnings") { const s = totals(); return say(`इस महीने ${rupee(s.earned)} कमाए। ${rupee(s.paid)} मिल चुके, ${rupee(s.claimed - s.paid)} क्लेम में हैं, और ${rupee(s.pending)} का क्लेम बाकी है।`); }
+    if (intent === "today") return briefing();
+    if (intent === "tomorrow") {
+      const list = BENEFICIARIES.filter((b) => state.due[b.id] === addDays(1));
+      return say(list.length ? `कल ${list.length} घर जाना है: ${list.map((b) => `${b.name}, ${b.note}`).join("। ")}।` : "कल कोई विज़िट तय नहीं है।");
+    }
+    if (intent === "claim") { switchTab("claim"); return makeClaim(); }
+  }
+  function dueToday() { return BENEFICIARIES.filter((b) => state.due[b.id] <= todayIso && !state.doneToday.includes(b.id)); }
+  function briefing() {
+    const list = dueToday();
+    say(list.length
+      ? `नमस्ते ${WORKER.name}। आज ${list.length} घर जाना है: ${list.map((b) => `${b.name}, ${b.note}`).join("। ")}।`
+      : `नमस्ते ${WORKER.name}। आज के सब घर हो गए। बहुत बढ़िया!`);
+  }
+
+  // ---------- Ledger + claim ----------
+  const thisMonth = () => live().filter((r) => r.date.slice(0, 7) === todayIso.slice(0, 7));
+  function totals() {
+    const m = thisMonth(), sum = (arr) => arr.reduce((a, r) => a + r.amount, 0);
+    return { earned: sum(m), pending: sum(m.filter((r) => r.status === "pending")), claimed: sum(m.filter((r) => r.status !== "pending")), paid: sum(m.filter((r) => r.status === "paid")) };
+  }
+  const STATUS_HI = { pending: "बाकी", claimed: "क्लेम किया", paid: "मिला" };
+  function makeClaim() {
+    const pend = thisMonth().filter((r) => r.status === "pending");
+    if (!pend.length) { renderClaim(); return say("क्लेम के लिए कोई नया काम बाकी नहीं है।"); }
+    pend.forEach((r) => touch(r, { status: "claimed" }));
+    persist(); renderAll(); sync();
+    const all = thisMonth().filter((r) => r.status !== "pending");
+    say(`इस महीने ${all.length} काम, कुल ${rupee(all.reduce((a, r) => a + r.amount, 0))}। फॉर्म ANM को दिखाने के लिए तैयार है।`);
+  }
+
+  // ---------- Manual fallback (after 2 failed tries) ----------
+  function hideManual() { $("manualPanel").classList.add("hidden"); }
+  function showManualFallback() {
+    if (state.mode === "ask_field") return showManual(state.pending.field);
+    if (state.mode === "ask_consent" || state.mode === "ask_name") return; // their buttons are already showing
+    if (state.mode === "confirm") return setChoices([{ label: "✔ हाँ, सही है", onClick: saveVisit }, { label: "✖ रद्द", onClick: () => askUndo() }]);
+    setChoices(dueToday().map((b) => ({ label: b.name, onClick: () => { state.draft = { fields: P.extractVisit("", [], today).fields, match: { status: "none" } }; chooseName(b.id); } })));
+    $("typeForm").closest("details").open = true;
+  }
+  function showManual(field) {
+    const body = $("manualBody");
+    $("manualPanel").classList.remove("hidden");
+    if (field === "bp") {
+      $("manualTitle").textContent = "बीपी टाइप करें";
+      body.innerHTML = `<div class="row"><input id="mSys" inputmode="numeric" placeholder="ऊपर (120)"><input id="mDia" inputmode="numeric" placeholder="नीचे (80)"><button class="primary" id="mOk">ठीक</button></div>`;
+      $("mOk").onclick = () => answerField(`${$("mSys").value} बाय ${$("mDia").value}`);
+    } else if (field === "pregnancy_month") {
+      $("manualTitle").textContent = "महीना चुनें";
+      body.innerHTML = `<div class="numpad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-n="${n}">${n}</button>`).join("")}</div>`;
+      body.querySelectorAll("button").forEach((b) => (b.onclick = () => answerField(b.dataset.n + " महीना")));
+    } else {
+      $("manualTitle").textContent = "अगली विज़िट की तारीख";
+      body.innerHTML = `<div class="row"><input type="date" id="mDate" min="${todayIso}"><button class="primary" id="mOk">ठीक</button></div>`;
+      $("mOk").onclick = () => { state.draft.fields.next_visit_date = $("mDate").value; state.mode = "idle"; hideManual(); processDraft(["next_visit_date"]); };
+    }
+  }
+
+  // ---------- Offline-first sync ----------
+  // Access code for the server, given once as /#key=CODE and then remembered on this phone
+  const hashKey = new URLSearchParams(location.hash.slice(1)).get("key");
+  if (hashKey) { store.set("key", hashKey); history.replaceState(null, "", location.pathname); }
+  function apiHeaders() { return { "Content-Type": "application/json", "X-Sync-Key": encodeURIComponent(store.get("key", "")) }; }
+
+  let syncing = false;
+  async function sync() {
+    const unsynced = state.records.filter((r) => !r.synced);
+    updateNet(unsynced.length);
+    if (syncing || !unsynced.length || !navigator.onLine) return;
+    const batch = unsynced.slice(0, 100).map((r) => ({ ...r })); // snapshot of what is sent
+    syncing = true;
+    let ok = false;
+    try {
+      const r = await fetch("/api/sync", { method: "POST", headers: apiHeaders(), body: JSON.stringify({ records: batch }) });
+      ok = r.ok;
+      $("syncNote").textContent = r.status === 401 ? "सिंक कोड गलत है या नहीं डाला गया" : "";
+    } catch { /* stay queued */ }
+    syncing = false;
+    if (!ok) return;
+    // a record changed while the request was in flight stays queued
+    batch.forEach((sent) => { const x = state.records.find((r) => r.id === sent.id); if (x && x.updatedAt === sent.updatedAt) x.synced = true; });
+    persist();
+    return sync();
+  }
+  function updateNet(unsyncedCount = state.records.filter((r) => !r.synced).length) {
+    const on = navigator.onLine;
+    $("netBadge").textContent = on ? "ऑनलाइन" : "ऑफ़लाइन";
+    $("netBadge").className = "badge " + (on ? "ok" : "off");
+    $("syncBadge").textContent = `सिंक बाकी: ${unsyncedCount}`;
+    $("syncBadge").classList.toggle("hidden", unsyncedCount === 0);
+  }
+  window.addEventListener("online", sync);
+  window.addEventListener("offline", () => updateNet());
+
+  // ---------- Rendering ----------
+  function renderAll() {
+    const s = totals();
+    $("earned").textContent = rupee(s.earned); $("pending").textContent = rupee(s.pending);
+    $("lEarned").textContent = rupee(s.earned); $("lClaimed").textContent = rupee(s.claimed); $("lPaid").textContent = rupee(s.paid);
+    const due = BENEFICIARIES.filter((b) => state.due[b.id] <= todayIso || state.doneToday.includes(b.id));
+    $("dueCount").textContent = `(${dueToday().length} बाकी)`;
+    $("dueList").innerHTML = due.map((b) => `<li class="${state.doneToday.includes(b.id) ? "done" : ""}"><span>${b.name}</span><span>${b.note}</span></li>`).join("") || "<li>आज कोई विज़िट नहीं</li>";
+    $("ledgerRows").innerHTML = [...thisMonth()].reverse().map((r) =>
+      `<tr><td>${fmtDate(r.date)}</td><td>${byId(r.beneficiaryId).name}</td><td>${TYPE_HI[r.visit_type]}</td><td>${r.amount}</td>
+       <td><span class="st ${r.status}">${STATUS_HI[r.status]}</span>${r.status === "claimed" ? ` <button class="ghost" data-pay="${r.id}" style="padding:2px 8px;font-size:13px">मिला ✔</button>` : ""}</td></tr>`).join("");
+    document.querySelectorAll("[data-pay]").forEach((b) => (b.onclick = () => { touch(state.records.find((r) => r.id === b.dataset.pay), { status: "paid" }); persist(); renderAll(); sync(); }));
+    renderClaim();
+  }
+  function renderClaim() {
+    const rows = thisMonth().filter((r) => r.status !== "pending");
+    $("cWorker").textContent = WORKER.name; $("cMonth").textContent = `${HI_MONTHS[today.getMonth()]} ${today.getFullYear()}`;
+    $("claimRows").innerHTML = rows.map((r, i) => `<tr><td>${i + 1}</td><td>${fmtDate(r.date)}</td><td>${byId(r.beneficiaryId).name}</td><td>${RATES[r.visit_type].label}</td><td>${r.amount}</td></tr>`).join("") || `<tr><td colspan="5">अभी कोई क्लेम नहीं - "क्लेम फॉर्म बनाओ" बोलिए</td></tr>`;
+    $("claimTotal").textContent = rows.reduce((a, r) => a + r.amount, 0);
+  }
+  function switchTab(name) {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + name));
+  }
+
+  // ---------- Wiring ----------
+  document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => switchTab(t.dataset.tab)));
+  $("startBtn").onclick = () => { $("startCard").classList.add("hidden"); briefing(); };
+  $("saveBtn").onclick = saveVisit;
+  $("cancelBtn").onclick = () => { dropDraft(); say("विज़िट रद्द कर दी।"); };
+  $("callAnm").href = "tel:" + WORKER.anmPhone;
+  $("makeClaim").onclick = makeClaim;
+  $("printClaim").onclick = () => window.print();
+  $("speakLedger").onclick = () => runCommand("earnings");
+  $("typeForm").onsubmit = (e) => { e.preventDefault(); const v = $("typeInput").value; $("typeInput").value = ""; $("liveText").textContent = "“" + v + "”"; handleTranscript(v, 1); };
+  const SAMPLES = [
+    "रेखा देवी आठ महीना बीपी 120 बाय 80 आयरन की गोली दी अगली विज़िट 15 दिसंबर",
+    "Sunita Devi paanch mahina iron di", "रेखा सात महीना बीपी 110 बाय 70", "Rekha Devi 8 mahina BP 1200 by 80",
+    "रेखा देवी आठ महीना बीपी 150 बाय 100 खून आ रहा है", "रमेश यादव टीबी की दवा खिलाई", "मीना देवी के बच्चे को पेंटा का टीका लगाया",
+    "हाँ सही है", "नहीं, बीपी 130 बाय 85 था", "मेरा पैसा कितना बना", "कल किसके घर जाना है", "क्लेम फॉर्म बनाओ", "पिछला हटाओ",
+  ];
+  SAMPLES.forEach((s) => { const b = document.createElement("button"); b.textContent = s; b.onclick = () => { $("liveText").textContent = "“" + s + "”"; handleTranscript(s, 1); }; $("samples").appendChild(b); });
+
+  fetch("/api/config").then((r) => r.json()).then((c) => {
+    state.llm = c.llmEnabled;
+    $("aiNote").classList.toggle("hidden", !c.llmEnabled);
+    $("aiBadge").textContent = c.llmEnabled ? "AI: on" : "AI key not set - built-in parser";
+    $("aiBadge").className = "badge " + (c.llmEnabled ? "ok" : "muted");
+  }).catch(() => {});
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  persist(); renderAll(); updateNet(); sync();
+})();

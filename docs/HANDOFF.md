@@ -1,0 +1,44 @@
+# AshaVaani session log
+
+## 2026-11-30 - Fixed edge-case bugs, added consent, access code, offline, dashboard
+
+**Done:**
+- Confirm step, negation, near-miss names, impossible dates, "saath"/"do", swapped BP, and "महीना" being heard as "मीना".
+- Spoken consent step, corrected privacy footer, `docs/PRIVACY.md`.
+- Optional `SYNC_KEY`, record validation, rate limit, security headers, AI output filtering.
+- Service worker and manifest. Undo and claim status now sync.
+- Larger touch targets, icons, ANM dashboard.
+- Verified: `npm test` (23 checks); a stub-DOM script driving `app.js` against a running server; curl checks of auth, validation, headers and rate limit. Headless Chrome at 390px: no sideways overflow or console errors, offline reload works; Docker image builds. **Not verified:** a real phone, microphone, spoken Hindi, printing, running the container.
+
+**Pending:**
+1. Try it on a real phone: layout, Hindi speech, consent flow, offline reload, claim printing; run `docker compose up --build`.
+2. Set `SYNC_KEY` before hosting online.
+3. The same beneficiary and visit type can be saved twice in one day and claimed twice.
+4. Negation and name matching are rule-based; try more dialect sentences.
+5. Behind a hosting proxy, the rate limit counts all users as one address.
+
+**Decisions:** A medicine mentioned with a denial is never recorded; a danger sign counts if any mention is positive (a missed alarm is worse). The access code is optional so the one-command demo still runs. The dashboard is off without it.
+
+**Files:** `public/` (parser.js, app.js, index.html, styles.css, sw.js, manifest.json, icon.svg, dashboard.html, dashboard.js), `server.js`, `test/parser.test.js`, `README.md`, `docs/`, `docker-compose.yml`, `.env.example`, `.dockerignore`
+
+## 2026-11-30 - Added project skills, first edge-case probe
+
+**Done:** Added the `edge-case-grill` and `session-handoff` skills. `npm test` passed (12 checks). Probed `public/parser.js` with sample sentences. No app code changed.
+
+**Pending:**
+1. "haan lekin BP 130 by 85 tha" and "हाँ पर महीना सात है" are read as "yes", so the confirm step would save the old values (`detectIntent` in `public/parser.js`, `answerConfirm` in `public/app.js`). Intent probed; save path from reading code.
+2. Negation is ignored: "आयरन की गोली नहीं दी" records IFA; "सूजन नहीं है" and "koi bleeding nahi" raise danger signs.
+3. "Anita Devi" is matched to Sunita Devi without asking.
+4. "31 february" becomes 2027-03-03.
+5. "saath" is not read as 60, and Roman "do" is not read as 2.
+6. From reading code, not run:
+   - No service worker, so the app is unlikely to load offline.
+   - Undo and claim status changes never reach the server.
+   - `/api/sync` has no authentication.
+   - The footer says data stays on the phone, but records sync to the server, and browser speech recognition may send audio to an outside service.
+   - No beneficiary consent step.
+   - LLM output is not validated.
+
+**Decisions:** `context-mode` and RTK not set up (build output is short). Security and privacy pass to be done before the final round.
+
+**Files:** `.claude/skills/edge-case-grill/SKILL.md`, `.claude/skills/session-handoff/SKILL.md`, `docs/HANDOFF.md`

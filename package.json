@@ -1,0 +1,17 @@
+{
+  "name": "ashavaani",
+  "version": "0.1.0",
+  "description": "Voice-first visit register and earnings tracker for ASHA health workers (Scaler x Wispr Flow - Build for Bharat prototype)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/parser.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

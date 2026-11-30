@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AshaVaani - बोलकर रजिस्टर</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" href="icon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#b4471f" />
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>AshaVaani <span class="sub">आशा वाणी</span></h1>
+      <p class="tag">बोलिए, रजिस्टर भरिए, पूरा पैसा पाइए</p>
+    </div>
+    <div class="badges">
+      <span id="netBadge" class="badge ok">ऑनलाइन</span>
+      <span id="syncBadge" class="badge warn hidden">सिंक बाकी: 0</span>
+      <span id="aiBadge" class="badge muted" title="Optional AI extraction">AI key not set</span>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="home"><span aria-hidden="true">🏠</span>आज</button>
+    <button class="tab" data-tab="ledger"><span aria-hidden="true">💰</span>मेरी कमाई</button>
+    <button class="tab" data-tab="claim"><span aria-hidden="true">📄</span>क्लेम फॉर्म</button>
+  </nav>
+
+  <main>
+    <!-- HOME -->
+    <section id="tab-home" class="panel">
+      <div id="startCard" class="card start">
+        <p>सुबह की जानकारी सुनने के लिए दबाइए</p>
+        <button id="startBtn" class="primary big">▶ शुरू करें</button>
+      </div>
+
+      <div id="dangerBanner" class="danger hidden">
+        <strong>⚠ खतरे का संकेत</strong>
+        <span id="dangerText"></span>
+        <a id="callAnm" class="callbtn" href="#">📞 ANM को फ़ोन करें</a>
+      </div>
+
+      <div class="card earnings" id="earnCard">
+        <div><span class="lbl">💰 इस महीने कमाए</span><span id="earned" class="amt">₹0</span></div>
+        <div><span class="lbl">⏳ क्लेम बाकी</span><span id="pending" class="amt warn-t">₹0</span></div>
+      </div>
+
+      <div class="micwrap">
+        <button id="micBtn" class="mic" aria-label="बोलने के लिए दबाएँ">🎤</button>
+        <p id="micHint" class="hint">दबाइए और बोलिए</p>
+        <p id="liveText" class="live"></p>
+      </div>
+
+      <div id="reply" class="bubble" aria-live="polite">नमस्ते! विज़िट के बाद माइक दबाकर बोलिए। जैसे: "रेखा देवी, आठ महीना, बीपी 120 बाय 80, आयरन की गोली दी, अगली विज़िट 15 दिसंबर"</div>
+
+      <div id="choices" class="choices"></div>
+
+      <div id="visitCard" class="card visit hidden">
+        <h3>विज़िट रिकॉर्ड <small id="confirmState">पुष्टि बाकी</small></h3>
+        <dl id="visitFields"></dl>
+        <div class="row">
+          <button id="saveBtn" class="primary">✔ हाँ, सही है</button>
+          <button id="cancelBtn" class="ghost">✖ रद्द करें</button>
+        </div>
+      </div>
+
+      <div id="manualPanel" class="card manual hidden">
+        <h3 id="manualTitle">हाथ से भरें</h3>
+        <div id="manualBody"></div>
+      </div>
+
+      <div class="card">
+        <h3>आज के घर <small id="dueCount"></small></h3>
+        <ul id="dueList" class="due"></ul>
+      </div>
+
+      <details class="card typebox">
+        <summary>माइक नहीं चल रहा? लिखकर भेजें / डेमो वाक्य</summary>
+        <form id="typeForm" class="row">
+          <input id="typeInput" placeholder="यहाँ लिखें, जैसे: Rekha Devi 8 mahina BP 120 by 80" />
+          <button class="primary">भेजें</button>
+        </form>
+        <div id="samples" class="choices"></div>
+      </details>
+    </section>
+
+    <!-- LEDGER -->
+    <section id="tab-ledger" class="panel hidden">
+      <div class="card earnings three">
+        <div><span class="lbl">कमाए</span><span id="lEarned" class="amt">₹0</span></div>
+        <div><span class="lbl">क्लेम किया</span><span id="lClaimed" class="amt">₹0</span></div>
+        <div><span class="lbl">मिला</span><span id="lPaid" class="amt ok-t">₹0</span></div>
+      </div>
+      <button id="speakLedger" class="ghost">🔊 सुनाइए</button>
+      <table class="tbl">
+        <thead><tr><th>तारीख</th><th>नाम</th><th>काम</th><th>₹</th><th>स्थिति</th></tr></thead>
+        <tbody id="ledgerRows"></tbody>
+      </table>
+    </section>
+
+    <!-- CLAIM -->
+    <section id="tab-claim" class="panel hidden">
+      <div class="card printable" id="claimSheet">
+        <h2>आशा प्रोत्साहन राशि क्लेम फॉर्म</h2>
+        <p>आशा: <b id="cWorker"></b> &nbsp; महीना: <b id="cMonth"></b></p>
+        <table class="tbl">
+          <thead><tr><th>#</th><th>तारीख</th><th>लाभार्थी</th><th>काम</th><th>राशि (₹)</th></tr></thead>
+          <tbody id="claimRows"></tbody>
+          <tfoot><tr><td colspan="4">कुल</td><td id="claimTotal">0</td></tr></tfoot>
+        </table>
+        <p class="sign">ANM हस्ताक्षर: ____________ &nbsp; दिनांक: ________</p>
+        <p class="note">नमूना दरें (sample rates) - असली दरें राज्य के अनुसार config में बदलें।</p>
+      </div>
+      <div class="row">
+        <button id="makeClaim" class="primary">📄 क्लेम फॉर्म बनाओ</button>
+        <button id="printClaim" class="ghost">🖨 प्रिंट / PDF</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">🔒 यह ऐप आवाज़ सेव नहीं करता, लोकेशन नहीं लेता। आवाज़ पहचानने के लिए ब्राउज़र आवाज़ बाहर की सेवा (जैसे Google) को भेज सकता है। रजिस्टर की जानकारी फ़ोन में सेव होती है और सर्वर पर सिंक होती है, जिसे ANM देख सकती हैं।
+    <span id="aiNote" class="hidden">बोला हुआ लिखा पाठ AI सेवा को भी भेजा जाता है।</span>
+    <b id="syncNote"></b></footer>
+
+  <script src="data.js"></script>
+  <script src="parser.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

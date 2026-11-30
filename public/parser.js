@@ -1,0 +1,335 @@
+// AshaVaani built-in parser.
+// Turns a spoken visit note (Hindi / Bhojpuri / English mixed, Devanagari or Roman script)
+// into structured register fields. Works with no API key and no internet.
+(function (root) {
+  // ---------- 1. Normalising text ----------
+  const DEV_DIGITS = { "०": "0", "१": "1", "२": "2", "३": "3", "४": "4", "५": "5", "६": "6", "७": "7", "८": "8", "९": "9" };
+
+  function normalize(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[०-९]/g, (d) => DEV_DIGITS[d])
+      .replace(/(\d)\s*\/\s*(\d)/g, "$1 by $2") // 120/80 -> 120 by 80
+      .replace(/[.,!?।;:"'()\-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  // ---------- 2. Number words -> digits ----------
+  // Synonym lists: every spelling a speech engine or a dialect speaker might produce.
+  const NUM = {};
+  const add = (n, words) => words.forEach((w) => (NUM[w] = n));
+  add(1, ["ek", "एक", "one"]); add(2, ["दो", "two"]); add(3, ["teen", "तीन", "three"]);
+  add(4, ["char", "chaar", "चार", "four"]); add(5, ["paanch", "panch", "पांच", "पाँच", "five"]);
+  add(6, ["chhe", "chhah", "छह", "छः", "छे", "six"]); add(7, ["saat", "सात", "seven"]);
+  add(8, ["aath", "आठ", "eight"]); add(9, ["nau", "नौ", "nine"]); add(10, ["das", "दस", "ten"]);
+  add(11, ["gyarah", "ग्यारह", "eleven"]); add(12, ["barah", "बारह", "twelve"]); add(13, ["terah", "तेरह"]);
+  add(14, ["chaudah", "चौदह"]); add(15, ["pandrah", "pandra", "पंद्रह", "पन्द्रह", "fifteen"]); add(16, ["solah", "सोलह"]);
+  add(17, ["satrah", "सत्रह"]); add(18, ["atharah", "अठारह"]); add(19, ["unnis", "उन्नीस"]); add(20, ["bees", "बीस", "twenty"]);
+  add(21, ["ikkees", "इक्कीस"]); add(22, ["baais", "बाईस"]); add(23, ["teis", "तेईस"]); add(24, ["chaubees", "चौबीस"]);
+  add(25, ["pachchees", "पच्चीस"]); add(26, ["chhabbees", "छब्बीस"]); add(27, ["sattaees", "सत्ताईस"]);
+  add(28, ["atthaees", "अट्ठाईस"]); add(29, ["untees", "उनतीस"]); add(30, ["tees", "तीस", "thirty"]); add(31, ["iktees", "इकतीस"]);
+  add(40, ["chalis", "chaalis", "चालीस", "forty"]); add(50, ["pachaas", "pachas", "पचास", "fifty"]);
+  add(60, ["साठ", "sixty"]); add(70, ["sattar", "सत्तर", "seventy"]); add(80, ["assi", "अस्सी", "eighty"]);
+  add(90, ["nabbe", "नब्बे", "ninety"]);
+  const HUNDRED = new Set(["sau", "सौ", "hundred"]);
+  const ENGLISH_SMALL = new Set(["one", "two"]);
+  const ENGLISH_TENS = new Set(["ten", "eleven", "twelve", "fifteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]);
+
+  // Ordinals used for pregnancy month: "saatwa mahina" -> 7
+  const ORDINAL = {};
+  const addO = (n, words) => words.forEach((w) => (ORDINAL[w] = n));
+  addO(1, ["pehla", "पहला"]); addO(2, ["doosra", "dusra", "दूसरा"]); addO(3, ["teesra", "tisra", "तीसरा"]);
+  addO(4, ["chautha", "चौथा"]); addO(5, ["panchwa", "paanchwa", "पांचवां", "पाँचवाँ", "पांचवा"]);
+  addO(6, ["chhatha", "chhatwa", "छठा", "छठवां"]); addO(7, ["satwa", "saatwa", "satwan", "सातवां", "सातवाँ", "सातवा"]);
+  addO(8, ["athwa", "aathwa", "आठवां", "आठवाँ", "आठवा"]); addO(9, ["nauwa", "nauvan", "नौवां", "नौवाँ", "नौवा"]);
+
+  // "saath" (60 / with) and "do" (2 / give) are numbers only next to a number context
+  const CONTEXT_NUM = { saath: 60, do: 2 };
+  const BEFORE_NUM = new Set(["by", "बाय", "bp", "बीपी", "sau", "सौ", "hundred"]);
+  const AFTER_NUM = new Set(["by", "बाय", "mahina", "mahine", "month", "months", "महीना", "महीने", "tarikh", "tareekh", "तारीख"]);
+
+  function convertNumbers(text) {
+    const tokens = normalize(text).split(" ");
+    tokens.forEach((t, i) => {
+      if (CONTEXT_NUM[t] && (BEFORE_NUM.has(tokens[i - 1]) || AFTER_NUM.has(tokens[i + 1]))) tokens[i] = String(CONTEXT_NUM[t]);
+    });
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (ORDINAL[t] !== undefined) { out.push(String(ORDINAL[t])); continue; }
+      let val = /^\d+$/.test(t) ? Number(t) : NUM[t];
+      if (val === undefined && !HUNDRED.has(t)) { out.push(t); continue; }
+      // "ek sau bees" -> 120, "sau" alone -> 100
+      if (HUNDRED.has(t)) val = 1;
+      let j = i + 1;
+      if (HUNDRED.has(t) || HUNDRED.has(tokens[j])) {
+        if (HUNDRED.has(tokens[j])) j++;
+        let total = val * 100;
+        const next = /^\d+$/.test(tokens[j] || "") ? Number(tokens[j]) : NUM[tokens[j]];
+        if (next !== undefined && next < 100) { total += next; j++; }
+        out.push(String(total)); i = j - 1; continue;
+      }
+      // English "one twenty" -> 120 (BP style)
+      if (ENGLISH_SMALL.has(t) && ENGLISH_TENS.has(tokens[j])) {
+        out.push(String(val * 100 + NUM[tokens[j]])); i = j; continue;
+      }
+      out.push(String(val));
+    }
+    return out.join(" ");
+  }
+
+  // ---------- 3. Fuzzy name matching ----------
+  function levenshtein(a, b) {
+    const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+    for (let i = 1; i <= a.length; i++)
+      for (let j = 1; j <= b.length; j++)
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return dp[a.length][b.length];
+  }
+  const similarity = (a, b) => 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
+
+  // Everyday visit words that sit close to a name ("महीना" is one letter away from "मीना")
+  const NOT_NAMES = new Set(["महीना", "महीने", "महिना", "महिने", "mahina", "mahine", "month", "months"]);
+
+  function matchBeneficiary(text, list) {
+    const words = text.split(" ").map((w) => (NOT_NAMES.has(w) ? "_" : w));
+    const scored = list.map((b) => {
+      let best = 0, bestAlias = "", bestHeard = "";
+      for (const alias of b.aliases) {
+        const n = alias.split(" ").length;
+        for (let i = 0; i + n <= words.length; i++) {
+          const heard = words.slice(i, i + n).join(" ");
+          const s = similarity(heard, alias);
+          if (s > best || (s === best && alias.length > bestAlias.length)) { best = s; bestAlias = alias; bestHeard = heard; }
+        }
+      }
+      return { b, score: best, alias: bestAlias, heard: bestHeard };
+    }).sort((x, y) => y.score - x.score || y.alias.length - x.alias.length);
+
+    const top = scored[0];
+    if (!top || top.score < 0.6) return { status: "none" };
+    // Only a first name was heard ("रेखा") and two people share it -> ask which one
+    const firstName = top.alias.split(" ").length === 1 ? top.alias : null;
+    const sameFirst = firstName ? list.filter((b) => b.aliases.some((a) => a.split(" ")[0] === firstName)) : [];
+    if (sameFirst.length > 1) return { status: "ambiguous", options: sameFirst.map((b) => b.id) };
+    const second = scored[1];
+    // "Anita" is not "Sunita": a near match must have a close first name with the same first letter
+    const [h, a] = [top.heard.split(" ")[0], top.alias.split(" ")[0]];
+    const safe = top.score === 1 || (h[0] === a[0] && similarity(h, a) >= 0.75);
+    if (!safe) return { status: "ambiguous", options: scored.filter((s) => s.score >= 0.6).slice(0, 2).map((s) => s.b.id), unsure: true };
+    if (top.score >= 0.8 && (!second || second.score < top.score - 0.1 || top.score === 1)) return { status: "matched", id: top.b.id, score: top.score };
+    return { status: "ambiguous", options: scored.slice(0, 2).map((s) => s.b.id) };
+  }
+
+  // ---------- 4. Keyword lists ----------
+  const has = (text, list) => list.some((k) => text.includes(k));
+  const KW = {
+    yes: ["haan", "han", "haa", "हाँ", "हां", "हा", "sahi", "सही", "theek", "thik", "ठीक", "yes", "ok", "okay", "जी हाँ", "bilkul", "बिल्कुल"],
+    no: ["nahi", "nahin", "नहीं", "नही", "galat", "गलत", "no", "wrong", "badlo", "बदलो"],
+    earnings: ["paisa", "paise", "पैसा", "पैसे", "kamai", "कमाई", "kamaya", "कमाया", "earning", "कितना बना", "kitna bana"],
+    schedule: ["kiske", "किसके", "kahan", "कहाँ", "कहां", "kaun", "कौन", "jaana hai", "जाना है", "list", "लिस्ट"],
+    claim: ["claim", "क्लेम", "फॉर्म", "फार्म", "form"],
+    undo: ["pichla hatao", "पिछला हटाओ", "पिछली हटाओ", "pichhla", "पिछला", "undo", "hata do", "हटा दो"],
+    but: ["lekin", "लेकिन", "magar", "मगर", "par", "पर", "but", "ruko", "रुको"],
+    tomorrow: ["kal", "कल", "tomorrow"],
+    ANC: ["garbh", "गर्भ", "pregnant", "प्रेग्नेंट", "anc", "महीना", "महीने", "mahina", "mahine"],
+    newborn: ["navjat", "नवजात", "newborn", "hbnc", "नवजात शिशु", "बच्चा पैदा", "वजन", "wajan", "weight"],
+    vaccination: ["teeka", "tika", "टीका", "टीके", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta", "पेंटा", "खसरा", "measles"],
+    TB: ["tb", "टीबी", "टी बी", "tuberculosis"],
+  };
+  const MEDS = {
+    IFA: ["iron", "आयरन", "आइरन", "ifa", "खून की गोली", "khoon ki goli", "लाल गोली"],
+    calcium: ["calcium", "कैल्शियम", "कैल्सियम"],
+    TB_dose: ["tb ki dawa", "टीबी की दवा", "dose", "डोज", "dawai khilayi", "दवा खिलाई", "दवाई खिलाई", "दवा दी", "दवाई दी"],
+    ORS: ["ors", "ओआरएस", "घोल"],
+    vaccine: ["teeka", "tika", "टीका", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta"],
+  };
+  const DANGER = {
+    "bleeding": ["khoon aa raha", "khoon ja raha", "खून आ रहा", "खून जा रहा", "खून बह", "bleeding", "ब्लीडिंग"],
+    "high fever": ["tez bukhar", "तेज बुखार", "तेज़ बुखार", "बहुत बुखार", "high fever"],
+    "swelling": ["sujan", "soojan", "सूजन", "swelling"],
+    "baby not feeding": ["doodh nahi", "दूध नहीं", "दूध नही", "not feeding"],
+    "breathing difficulty": ["saans", "सांस", "साँस", "breathing"],
+    "fits / unconscious": ["daura", "दौरा", "behosh", "बेहोश", "fits"],
+  };
+  const MONTHS = [
+    ["january", "jan", "जनवरी"], ["february", "feb", "फरवरी"], ["march", "मार्च"], ["april", "अप्रैल"], ["may", "मई"],
+    ["june", "जून"], ["july", "जुलाई"], ["august", "अगस्त"], ["september", "सितंबर", "सितम्बर"], ["october", "अक्टूबर"],
+    ["november", "nov", "नवंबर", "नवम्बर"], ["december", "dec", "दिसंबर", "दिसम्बर"],
+  ];
+
+  // ---------- Negation ----------
+  // "सूजन नहीं है" / "no swelling" must not count as swelling.
+  const NEG_AFTER = new Set(["nahi", "nahin", "nai", "नहीं", "नही", "not"]);
+  const NEG_BEFORE = new Set(["no", "not", "bina", "बिना", "without"]);
+  // A "nahi" beyond these words belongs to something else ("khoon aa raha hai, ruk nahi raha")
+  const NEG_STOP = new Set(["hai", "है", "tha", "था", "thi", "थी", "aur", "और", "lekin", "लेकिन", "par", "पर", "but", "magar", "मगर",
+    "ruk", "रुक", "band", "बंद", "kam", "कम", "bp", "बीपी"]);
+
+  function negatedAt(text, start, end) {
+    const before = text.slice(0, start).trim().split(" ").pop();
+    if (NEG_BEFORE.has(before)) return true;
+    const keywords = [...Object.values(MEDS), ...Object.values(DANGER)].flat();
+    // skip the rest of a partly matched word, then look at the next few words
+    let rest = text.slice(end).replace(/^\S+/, "").trim();
+    for (let n = 0; n < 3 && rest; n++) {
+      const word = rest.split(" ")[0];
+      if (NEG_AFTER.has(word)) return true;
+      if (NEG_STOP.has(word) || /\d/.test(word) || keywords.some((k) => rest.startsWith(k))) return false;
+      rest = rest.slice(word.length).trim();
+    }
+    return false;
+  }
+
+  // "said": at least one mention is positive. "denied": at least one mention is negated.
+  function mention(text, list) {
+    let said = false, denied = false;
+    for (const k of list) {
+      for (let i = text.indexOf(k); i !== -1; i = text.indexOf(k, i + 1)) {
+        if (negatedAt(text, i, i + k.length)) denied = true; else said = true;
+      }
+    }
+    return { said, denied };
+  }
+
+  // ---------- 5. Field extraction ----------
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  function extractDate(text, today) {
+    const t0 = new Date(today); t0.setHours(0, 0, 0, 0);
+    for (let m = 0; m < 12; m++) {
+      for (const name of MONTHS[m]) {
+        const re = new RegExp(`(\\d{1,2})\\s*${name}(?=\\s|$)`);
+        const hit = text.match(re);
+        if (hit) {
+          const d = new Date(t0.getFullYear(), m, Number(hit[1]));
+          if (d.getMonth() !== m) return null; // "31 february" does not exist
+          // Early-year date said in Nov/Dec means next year
+          if (d < t0 && t0.getMonth() >= 10 && m <= 2) d.setFullYear(d.getFullYear() + 1);
+          return iso(d);
+        }
+      }
+    }
+    const tarikh = text.match(/(\d{1,2})\s*(tarikh|tareekh|तारीख|तारीक|तारिख|date)/);
+    if (tarikh) {
+      const d = new Date(t0.getFullYear(), t0.getMonth(), Number(tarikh[1]));
+      if (d <= t0) d.setMonth(d.getMonth() + 1, Number(tarikh[1]));
+      return d.getDate() === Number(tarikh[1]) ? iso(d) : null;
+    }
+    const days = text.match(/(\d{1,2})\s*(din|दिन|days?)\s*(baad|बाद|me|में|later)/);
+    if (days) { const d = new Date(t0); d.setDate(d.getDate() + Number(days[1])); return iso(d); }
+    if (has(text, ["agle hafte", "अगले हफ्ते", "अगले हफ़्ते", "next week"])) { const d = new Date(t0); d.setDate(d.getDate() + 7); return iso(d); }
+    if (has(text, ["agli", "अगली", "next", "फिर"]) && has(text, KW.tomorrow)) { const d = new Date(t0); d.setDate(d.getDate() + 1); return iso(d); }
+    return null;
+  }
+
+  function extractVisit(rawText, beneficiaries, today = new Date()) {
+    const text = convertNumbers(rawText);
+    const fields = {
+      beneficiary_id: null, visit_type: null, pregnancy_month: null, bp_systolic: null, bp_diastolic: null,
+      medicines: [], medicines_denied: [], danger_signs: [], next_visit_date: null, invalid_date: false,
+    };
+    const match = matchBeneficiary(text, beneficiaries);
+    if (match.status === "matched") fields.beneficiary_id = match.id;
+
+    // BP: "120 by 80", "120 बाय 80", or "bp 120 80"
+    let bp = text.match(/(\d{2,4})\s*(?:by|बाय|बटा|बट्टा|upon|over|पर)\s*(\d{2,3})/);
+    if (!bp) bp = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर|blood pressure)\s*(\d{2,4})\s+(\d{2,3})/);
+    if (bp) { fields.bp_systolic = Number(bp[1]); fields.bp_diastolic = Number(bp[2]); }
+    else {
+      const single = text.match(/(?:bp|बीपी|बी पी|ब्लड प्रेशर)\s*(\d{2,4})/);
+      if (single) fields.bp_systolic = Number(single[1]);
+    }
+
+    const pm = text.match(/(\d{1,2})\s*(?:va|वां|वाँ)?\s*(mahina|mahine|mahina|महीना|महीने|महिना|महिने|माह|maah|month|months|मास)/);
+    if (pm) fields.pregnancy_month = Number(pm[1]);
+    else {
+      const after = text.match(/(?:mahina|mahine|महीना|महीने|महिना|month)\s+(\d{1,2})(?=\s|$)/); // "महीना 7 है"
+      if (after) fields.pregnancy_month = Number(after[1]);
+    }
+
+    fields.next_visit_date = extractDate(text, today);
+    fields.invalid_date = !fields.next_visit_date &&
+      MONTHS.some((names) => names.some((n) => new RegExp(`\\d{1,2}\\s*${n}(?=\\s|$)`).test(text)));
+    // For medicines any denial wins: never record a dose that may not have been given
+    for (const [med, words] of Object.entries(MEDS)) {
+      const { said, denied } = mention(text, words);
+      if (denied) fields.medicines_denied.push(med); else if (said) fields.medicines.push(med);
+    }
+    // For danger signs one positive mention is enough: a missed alarm is worse than a false one
+    for (const [sign, words] of Object.entries(DANGER)) if (mention(text, words).said) fields.danger_signs.push(sign);
+
+    for (const type of ["TB", "vaccination", "newborn", "ANC"]) if (has(text, KW[type])) { fields.visit_type = type; break; }
+    if (fields.pregnancy_month || fields.bp_systolic) fields.visit_type = fields.visit_type === "vaccination" || fields.visit_type === "TB" ? fields.visit_type : "ANC";
+    return { fields, match, normalized: text };
+  }
+
+  // ---------- 6. Checks ----------
+  // Values that are possible to say but almost certainly misheard
+  function implausible(f, today = new Date()) {
+    const issues = [];
+    if (f.bp_systolic != null && (f.bp_systolic < 70 || f.bp_systolic > 200)) issues.push({ field: "bp_systolic", value: f.bp_systolic });
+    if (f.bp_diastolic != null && (f.bp_diastolic < 40 || f.bp_diastolic > 130)) issues.push({ field: "bp_diastolic", value: f.bp_diastolic });
+    if (!issues.length && f.bp_systolic != null && f.bp_diastolic != null && f.bp_diastolic >= f.bp_systolic) issues.push({ field: "bp_diastolic", value: f.bp_diastolic });
+    if (f.pregnancy_month != null && (f.pregnancy_month < 1 || f.pregnancy_month > 9)) issues.push({ field: "pregnancy_month", value: f.pregnancy_month });
+    if (f.next_visit_date) {
+      const t0 = new Date(today); t0.setHours(0, 0, 0, 0);
+      if (new Date(f.next_visit_date + "T00:00:00") < t0) issues.push({ field: "next_visit_date", value: f.next_visit_date });
+    }
+    return issues;
+  }
+
+  // Required fields depend on the visit type
+  function missingFields(f) {
+    const missing = [];
+    if (f.visit_type === "ANC") {
+      if (f.pregnancy_month == null) missing.push("pregnancy_month");
+      if (f.bp_systolic == null || f.bp_diastolic == null) missing.push("bp");
+    }
+    return missing;
+  }
+
+  function highBP(f) {
+    return (f.bp_systolic != null && f.bp_systolic >= 140) || (f.bp_diastolic != null && f.bp_diastolic >= 90);
+  }
+
+  // Commands and yes/no answers
+  function detectIntent(rawText) {
+    const text = normalize(rawText);
+    const words = text.split(" ");
+    const hasWord = (list) => list.some((k) => (k.includes(" ") ? text.includes(k) : words.includes(k)));
+    if (hasWord(KW.undo)) return "undo";
+    if (hasWord(KW.claim)) return "claim";
+    if (hasWord(KW.earnings)) return "earnings";
+    if (hasWord(KW.schedule)) return hasWord(KW.tomorrow) ? "tomorrow" : "today";
+    if (hasWord(KW.no) || hasWord(KW.but)) return "no";
+    if (hasWord(KW.yes)) return "yes";
+    return null;
+  }
+
+  // Keeps only AI values that are well formed AND backed by what was actually said
+  function sanitizeAI(ai, transcript) {
+    const text = convertNumbers(transcript);
+    const said = new Set((text.match(/\d+/g) || []).map(Number));
+    const out = {};
+    if (!ai || typeof ai !== "object") return out;
+    if (["ANC", "newborn", "vaccination", "TB"].includes(ai.visit_type)) out.visit_type = ai.visit_type;
+    for (const k of ["pregnancy_month", "bp_systolic", "bp_diastolic"]) if (Number.isInteger(ai[k]) && said.has(ai[k])) out[k] = ai[k];
+    const d = ai.next_visit_date;
+    if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      const date = new Date(d + "T00:00:00");
+      if (!isNaN(date) && iso(date) === d && said.has(date.getDate())) out.next_visit_date = d;
+    }
+    if (Array.isArray(ai.medicines)) {
+      const denied = extractVisit(transcript, []).fields.medicines_denied;
+      out.medicines = ai.medicines.filter((m) => Object.prototype.hasOwnProperty.call(MEDS, m) && !denied.includes(m));
+    }
+    return out;
+  }
+
+  const api = { sanitizeAI, normalize, convertNumbers, similarity, matchBeneficiary, extractVisit, extractDate, implausible, missingFields, highBP, detectIntent, iso };
+  root.AshaParser = api;
+  if (typeof module !== "undefined") module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
