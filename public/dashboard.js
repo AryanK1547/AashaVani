@@ -1,8 +1,7 @@
 // ANM view of synced visits. Read only. The access code is kept for this browser tab only.
 (function () {
-  const { RATES, BENEFICIARIES } = window.ASHA_DATA;
+  const { RATES, BENEFICIARIES, DANGER_HI } = window.ASHA_DATA;
   const $ = (id) => document.getElementById(id);
-  const DANGER_HI = { bleeding: "खून आना", "high fever": "तेज़ बुखार", swelling: "सूजन", "baby not feeding": "बच्चा दूध नहीं पी रहा", "breathing difficulty": "साँस की तकलीफ़", "fits / unconscious": "दौरा / बेहोशी", "high BP": "बीपी बहुत ज़्यादा" };
   const name = (id) => (BENEFICIARIES.find((b) => b.id === id) || { name: id }).name;
   const rupee = (n) => "₹" + n.toLocaleString("en-IN");
   const shortDate = (d) => d.split("-").reverse().join("/");

@@ -138,7 +138,7 @@
     but: ["lekin", "लेकिन", "magar", "मगर", "par", "पर", "but", "ruko", "रुको"],
     tomorrow: ["kal", "कल", "tomorrow"],
     ANC: ["garbh", "गर्भ", "pregnant", "प्रेग्नेंट", "anc", "महीना", "महीने", "mahina", "mahine"],
-    newborn: ["navjat", "नवजात", "newborn", "hbnc", "नवजात शिशु", "बच्चा पैदा", "वजन", "wajan", "weight"],
+    newborn: ["navjat", "नवजात", "newborn", "hbnc", "नवजात शिशु", "बच्चा पैदा"],
     vaccination: ["teeka", "tika", "टीका", "टीके", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta", "पेंटा", "खसरा", "measles"],
     TB: ["tb", "टीबी", "टी बी", "tuberculosis"],
   };
@@ -149,14 +149,27 @@
     ORS: ["ors", "ओआरएस", "घोल"],
     vaccine: ["teeka", "tika", "टीका", "vaccine", "वैक्सीन", "sui", "सुई", "injection", "इंजेक्शन", "polio", "पोलियो", "bcg", "penta"],
   };
+  // Danger signs from the ASHA training lists for pregnancy and newborns (research report, step 1).
+  // Phrases describe the problem, never just the body function: "saans" alone is not a sign.
   const DANGER = {
     "bleeding": ["khoon aa raha", "khoon ja raha", "खून आ रहा", "खून जा रहा", "खून बह", "bleeding", "ब्लीडिंग"],
-    "high fever": ["tez bukhar", "तेज बुखार", "तेज़ बुखार", "बहुत बुखार", "high fever"],
+    "high fever": ["tez bukhar", "तेज बुखार", "बहुत बुखार", "high fever"],
     "swelling": ["sujan", "soojan", "सूजन", "swelling"],
+    "severe headache": ["sir dard", "sar dard", "sir me dard", "सिर दर्द", "सिरदर्द", "सर दर्द", "सिर में दर्द", "headache"],
+    "blurred vision": ["dhundhla", "dhundla", "धुंधला", "blurred", "blurry"],
+    "severe abdominal pain": ["pet me tez dard", "pet mein tez dard", "pet me bahut dard", "पेट में तेज दर्द", "पेट में बहुत दर्द", "severe abdominal pain"],
+    "baby moving less": ["hil nahi", "kam hil", "halchal kam", "halchal nahi", "हिल नहीं", "हिल नही", "कम हिल", "हलचल कम", "हलचल नहीं", "not moving", "moving less"],
+    "waters broken": ["pani toot", "paani toot", "pani ki thaili", "pani gir raha", "पानी टूट", "पानी की थैली", "पानी गिर रहा", "water broke", "waters broke"],
     "baby not feeding": ["doodh nahi", "दूध नहीं", "दूध नही", "not feeding"],
-    "breathing difficulty": ["saans", "सांस", "साँस", "breathing"],
-    "fits / unconscious": ["daura", "दौरा", "behosh", "बेहोश", "fits"],
+    "baby limp": ["sust", "सुस्त", "dheela pad", "ढीला पड़", "limp"],
+    "jaundice": ["piliya", "peeliya", "पीलिया", "jaundice"],
+    "breathing difficulty": ["saans tez", "tez saans", "saans phool", "saans ruk", "saans lene me", "saans me dikkat", "saans me takleef", "pasli chal", "pasli dhans",
+      "सांस तेज", "तेज सांस", "सांस फूल", "सांस रुक", "सांस लेने में", "सांस में दिक्कत", "सांस में तकलीफ", "पसली चल", "पसली धंस",
+      "breathing difficulty", "difficulty breathing", "fast breathing", "chest indrawing"],
+    "fits / unconscious": ["daura", "दौरा", "jhatke", "झटके", "behosh", "बेहोश", "fits"],
   };
+  // "तेज़"/"तेज" and "साँस"/"सांस" are the same word to a listener
+  const fold = (s) => s.replace(/\u093c/g, "").replace(/\u0901/g, "\u0902");
   const MONTHS = [
     ["january", "jan", "जनवरी"], ["february", "feb", "फरवरी"], ["march", "मार्च"], ["april", "अप्रैल"], ["may", "मई"],
     ["june", "जून"], ["july", "जुलाई"], ["august", "अगस्त"], ["september", "सितंबर", "सितम्बर"], ["october", "अक्टूबर"],
@@ -271,7 +284,8 @@
       if (denied) fields.medicines_denied.push(med); else if (said) fields.medicines.push(med);
     }
     // For danger signs one positive mention is enough: a missed alarm is worse than a false one
-    for (const [sign, words] of Object.entries(DANGER)) if (mention(text, words).said) fields.danger_signs.push(sign);
+    const folded = fold(text);
+    for (const [sign, words] of Object.entries(DANGER)) if (mention(folded, words.map(fold)).said) fields.danger_signs.push(sign);
 
     for (const type of ["TB", "vaccination", "newborn", "ANC"]) if (has(text, KW[type])) { fields.visit_type = type; break; }
     if (fields.pregnancy_month || fields.bp_systolic) fields.visit_type = fields.visit_type === "vaccination" || fields.visit_type === "TB" ? fields.visit_type : "ANC";
@@ -279,11 +293,15 @@
   }
 
   // ---------- 6. Checks ----------
+  // Wide on purpose: a dangerously high reading is real and must be saved and alerted, not rejected
+  const BP_RANGE = { systolic: [60, 260], diastolic: [30, 160] };
+  const inRange = (v, [low, high]) => v >= low && v <= high;
+
   // Values that are possible to say but almost certainly misheard
   function implausible(f, today = new Date()) {
     const issues = [];
-    if (f.bp_systolic != null && (f.bp_systolic < 70 || f.bp_systolic > 200)) issues.push({ field: "bp_systolic", value: f.bp_systolic });
-    if (f.bp_diastolic != null && (f.bp_diastolic < 40 || f.bp_diastolic > 130)) issues.push({ field: "bp_diastolic", value: f.bp_diastolic });
+    if (f.bp_systolic != null && !inRange(f.bp_systolic, BP_RANGE.systolic)) issues.push({ field: "bp_systolic", value: f.bp_systolic });
+    if (f.bp_diastolic != null && !inRange(f.bp_diastolic, BP_RANGE.diastolic)) issues.push({ field: "bp_diastolic", value: f.bp_diastolic });
     if (!issues.length && f.bp_systolic != null && f.bp_diastolic != null && f.bp_diastolic >= f.bp_systolic) issues.push({ field: "bp_diastolic", value: f.bp_diastolic });
     if (f.pregnancy_month != null && (f.pregnancy_month < 1 || f.pregnancy_month > 9)) issues.push({ field: "pregnancy_month", value: f.pregnancy_month });
     if (f.next_visit_date) {
@@ -298,13 +316,14 @@
     const missing = [];
     if (f.visit_type === "ANC") {
       if (f.pregnancy_month == null) missing.push("pregnancy_month");
-      if (f.bp_systolic == null || f.bp_diastolic == null) missing.push("bp");
+      if ((f.bp_systolic == null) !== (f.bp_diastolic == null)) missing.push("bp"); // BP is optional; half a reading is not
     }
     return missing;
   }
 
   function highBP(f) {
-    return (f.bp_systolic != null && f.bp_systolic >= 140) || (f.bp_diastolic != null && f.bp_diastolic >= 90);
+    const high = (v, limit, range) => v != null && v >= limit && v <= range[1];
+    return high(f.bp_systolic, 140, BP_RANGE.systolic) || high(f.bp_diastolic, 90, BP_RANGE.diastolic);
   }
 
   const hasVisitData = (f) => Boolean(f.visit_type || f.pregnancy_month || f.bp_systolic || f.next_visit_date || f.invalid_date ||

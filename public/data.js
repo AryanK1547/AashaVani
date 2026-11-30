@@ -18,6 +18,14 @@
     { id: "b6", name: "मीना देवी", roman: "Meena Devi", aliases: ["मीना देवी", "मीना", "meena devi", "meena", "mina"], type: "vaccination", dueOffset: 0, note: "बच्चे का टीका" },
   ];
 
+  // Hindi names of the danger signs, used by the app and the ANM dashboard
+  const DANGER_HI = {
+    bleeding: "खून आना", "high fever": "तेज़ बुखार", swelling: "सूजन", "severe headache": "तेज़ सिर दर्द", "blurred vision": "धुंधला दिखना",
+    "severe abdominal pain": "पेट में तेज़ दर्द", "baby moving less": "बच्चे का कम हिलना", "waters broken": "पानी की थैली फटना",
+    "baby not feeding": "बच्चा दूध नहीं पी रहा", "baby limp": "बच्चा सुस्त या ढीला", jaundice: "पीलिया",
+    "breathing difficulty": "साँस की तकलीफ़", "fits / unconscious": "दौरा / बेहोशी", "high BP": "बीपी बहुत ज़्यादा",
+  };
+
   const WORKER = { name: "सुनीता जी", anmName: "ANM दीदी", anmPhone: "+919999999999" };
 
   // A few visits already done this month, so the ledger is not empty in the demo.
@@ -37,6 +45,6 @@
     ];
   }
 
-  root.ASHA_DATA = { RATES, BENEFICIARIES, WORKER, seedHistory };
+  root.ASHA_DATA = { RATES, BENEFICIARIES, WORKER, DANGER_HI, seedHistory };
   if (typeof module !== "undefined") module.exports = root.ASHA_DATA;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,12 +1,11 @@
 // AshaVaani app: voice loop, conversation state machine, ledger and claim form.
 (function () {
   const P = window.AshaParser;
-  const { RATES, BENEFICIARIES, WORKER, seedHistory } = window.ASHA_DATA;
+  const { RATES, BENEFICIARIES, WORKER, DANGER_HI, seedHistory } = window.ASHA_DATA;
   const $ = (id) => document.getElementById(id);
   const native = window.AshaNative || null; // set only inside the Android app
   const HI_MONTHS = ["जनवरी", "फरवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"];
   const MED_HI = { IFA: "आयरन की गोली", calcium: "कैल्शियम", TB_dose: "टीबी की दवा", ORS: "ओआरएस", vaccine: "टीका" };
-  const DANGER_HI = { bleeding: "खून आना", "high fever": "तेज़ बुखार", swelling: "सूजन", "baby not feeding": "बच्चा दूध नहीं पी रहा", "breathing difficulty": "साँस की तकलीफ़", "fits / unconscious": "दौरा / बेहोशी", "high BP": "बीपी बहुत ज़्यादा" };
   const TYPE_HI = { ANC: "गर्भवती जाँच", newborn: "नवजात भ्रमण", vaccination: "टीकाकरण", TB: "टीबी दवा" };
 
   // ---------- State (saved in localStorage so it works offline) ----------
@@ -200,9 +199,10 @@
     }
     if (!f.visit_type) f.visit_type = byId(f.beneficiary_id).type;
     if (!state.consent[f.beneficiary_id]) return askConsent();
+    const warned = showDanger(f); // shown before any question, so nothing can delay it
     // 2. Anything that sounds misheard?
     const issues = P.implausible(f, today);
-    if (issues.length) return askImplausible(issues[0]);
+    if (issues.length) return askImplausible(issues[0], warned);
     if (f.invalid_date) { f.invalid_date = false; return askField("next_visit_date", "ये तारीख कैलेंडर में नहीं है। "); }
     // 3. Anything required that is missing?
     const missing = P.missingFields(f);
@@ -276,13 +276,21 @@
   function askField(field, prefix = "") {
     state.mode = "ask_field"; state.pending = { field };
     say(prefix + FIELD_Q[field]);
+    if (field === "bp") setChoices([{ label: "बीपी नहीं नापा", kind: "no", onClick: skipBP }]);
     if (state.fails >= 2) showManual(field);
+  }
+  const NOT_MEASURED = /(नहीं नापा|नही नापा|नहीं लिया|पता नहीं|nahi napa|nahi naapa|nahi liya|pata nahi|not measured|skip)/;
+  function skipBP() {
+    if (state.mode !== "ask_field" && state.mode !== "confirm_value") return;
+    state.draft.fields.bp_systolic = null; state.draft.fields.bp_diastolic = null;
+    state.fails = 0; state.mode = "idle"; processDraft();
   }
   function answerField(text) {
     if (state.mode !== "ask_field") return;
     const { field } = state.pending, f = state.draft.fields;
     const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number);
     if (field === "bp") {
+      if (NOT_MEASURED.test(P.normalize(text))) return skipBP();
       const ex = P.extractVisit("बीपी " + text, [], today).fields;
       if (ex.bp_systolic && ex.bp_diastolic) { f.bp_systolic = ex.bp_systolic; f.bp_diastolic = ex.bp_diastolic; }
       else if (nums.length >= 2) { f.bp_systolic = nums[0]; f.bp_diastolic = nums[1]; }
@@ -298,24 +306,24 @@
     state.fails = 0; state.mode = "idle"; processDraft([field === "bp" ? "bp_systolic" : field]);
   }
 
-  function askImplausible(issue) {
+  function askImplausible(issue, warned = "") {
     const { field, value } = issue;
     state.mode = "confirm_value"; state.pending = { issue };
-    if (field === "bp_systolic" && value > 200 && value / 10 >= 70 && value / 10 <= 200) {
+    if (field === "bp_systolic" && value > 260 && value / 10 >= 60 && value / 10 <= 260) {
       state.pending.suggest = Math.round(value / 10);
       yesNo("हाँ", "नहीं", () => answerImplausible("हाँ", "yes"), () => answerImplausible("नहीं", "no"));
-      return say(`मैंने बीपी ${value} सुना। क्या ${state.pending.suggest} है?`);
+      return say(`${warned}मैंने बीपी ${value} सुना। क्या ${state.pending.suggest} है?`);
     }
     if (field === "next_visit_date") { state.draft.fields.next_visit_date = null; return askField("next_visit_date", "ये तारीख बीत चुकी है। "); }
     if (field === "pregnancy_month") { state.draft.fields.pregnancy_month = null; return askField("pregnancy_month", `महीना ${value} सुना, ये 1 से 9 के बीच होना चाहिए। `); }
     state.draft.fields.bp_systolic = null; state.draft.fields.bp_diastolic = null;
-    askField("bp", `बीपी ${value} सही नहीं लगता। `);
+    askField("bp", `${warned}बीपी ${value} सही नहीं लगता। `);
   }
   function answerImplausible(text, intent) {
     const { issue, suggest } = state.pending;
     setChoices([]);
     if (intent === "yes" && suggest) { state.draft.fields[issue.field] = suggest; state.mode = "idle"; return processDraft([issue.field]); }
-    const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number).filter((n) => n >= 70 && n <= 200);
+    const nums = (P.convertNumbers(text).match(/\d+/g) || []).map(Number).filter((n) => n >= 30 && n <= 260);
     if (nums.length >= 2) state.draft.fields.bp_diastolic = nums[1];
     if (nums.length) { state.draft.fields.bp_systolic = nums[0]; state.mode = "idle"; return processDraft(["bp_systolic"]); }
     state.draft.fields.bp_systolic = null; askField("bp", "ठीक है। ");

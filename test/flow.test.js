@@ -118,6 +118,23 @@ async function check(name, fn) {
     assert.strictEqual(page.live().at(-1).fields.bp_systolic, 120);
   });
 
+  await check("BP 210/135 saves with an alert; unmeasured BP does not block", async () => {
+    assert.match(await page.say("रेखा देवी आठ महीना बीपी 210 बाय 135"), /खतरे/);
+    await page.say("हाँ");
+    assert.strictEqual(page.live().at(-1).fields.bp_systolic, 210);
+    assert.match(await page.say("रेखा देवी आठ महीना आयरन की गोली दी"), /सही है/);
+    await page.say("रद्द करो हटा दो");
+    assert.match(await page.say("रेखा देवी आठ महीना बीपी 150"), /बीपी कितना/);
+    assert.match(await page.say("नहीं नापा"), /सही है/);
+    await page.say("रद्द करो हटा दो");
+  });
+
+  await check("A doubtful reading never hides a danger sign", async () => {
+    assert.match(await page.say("रेखा देवी आठ महीना बीपी 1200 बाय 80 खून आ रहा है"), /खतरे/);
+    assert.ok(page.shown("dangerBanner"));
+    await page.say("रद्द करो हटा दो");
+  });
+
   await check("Small talk and a stray yes start nothing", async () => {
     for (const s of ["आज मौसम अच्छा है", "हाँ"]) assert.match(await page.say(s), /समझ नहीं आया/);
   });

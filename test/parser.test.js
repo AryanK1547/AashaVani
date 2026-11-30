@@ -39,9 +39,9 @@ check("Misheard name still matches (Sunitha -> Sunita)", () => {
   assert.strictEqual(match.id, "b4");
 });
 
-check("Missing BP is detected", () => {
-  const { fields } = P.extractVisit("Sunita Devi 5 mahina iron di", BENEFICIARIES, today);
-  assert.deepStrictEqual(P.missingFields(fields), ["bp"]);
+check("BP is optional, but half a reading is asked again", () => {
+  assert.deepStrictEqual(P.missingFields(P.extractVisit("Sunita Devi 5 mahina iron di", BENEFICIARIES, today).fields), []);
+  assert.deepStrictEqual(P.missingFields(P.extractVisit("Sunita Devi 5 mahina bp 150", BENEFICIARIES, today).fields), ["bp"]);
 });
 
 check("Implausible BP 1200 flagged", () => {
@@ -164,6 +164,32 @@ check("A bare 'pichla' does not mean delete", () => {
 check("Small talk is not a visit", () => {
   assert.strictEqual(P.hasVisitData(note("आज मौसम अच्छा है").fields), false);
   assert.strictEqual(P.hasVisitData(note("iron nahi di").fields), true);
+});
+
+check("A dangerously high BP is accepted and alerted", () => {
+  const { fields } = note("rekha devi 8 mahina bp 210 by 135");
+  assert.deepStrictEqual(P.implausible(fields, today), []); assert.ok(P.highBP(fields));
+  assert.strictEqual(P.highBP({ bp_systolic: 1200, bp_diastolic: null }), false);
+});
+
+check("Official pregnancy and newborn danger signs are heard", () => {
+  const cases = {
+    "rekha devi bacha hil nahi raha": "baby moving less", "बच्चे की हलचल कम है": "baby moving less",
+    "pani toot gaya": "waters broken", "पानी की थैली फट गई": "waters broken",
+    "sir dard aur dhundhla dikh raha": "severe headache", "धुंधला दिख रहा है": "blurred vision",
+    "पेट में तेज़ दर्द": "severe abdominal pain", "baby sust hai": "baby limp", "बच्चे को पीलिया": "jaundice",
+    "बच्चा तेज़ साँस ले रहा है": "breathing difficulty", "saans lene me dikkat": "breathing difficulty", "पसली चल रही है": "breathing difficulty",
+  };
+  for (const [s, sign] of Object.entries(cases)) assert.ok(note(s).fields.danger_signs.includes(sign), s + " -> " + note(s).fields.danger_signs);
+});
+
+check("Normal findings raise no danger sign", () => {
+  for (const s of ["pinki baby ki saans theek hai", "साँस ठीक चल रही है", "सांस लेने में कोई दिक्कत नहीं", "sir dard nahi hai", "bacha hil raha hai", "पीलिया नहीं है"])
+    assert.deepStrictEqual(note(s).fields.danger_signs, [], s);
+});
+
+check("A woman's weight does not make it a newborn visit", () => {
+  assert.notStrictEqual(note("rekha devi wajan 52 kilo").fields.visit_type, "newborn");
 });
 
 console.log(`\n${passed} checks passed`);

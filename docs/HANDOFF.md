@@ -1,5 +1,11 @@
 # AshaVaani session log
 
+## 2026-11-30 - Redesign step 1: safety faults
+
+**Done:** BP optional (half a reading is asked again, "नहीं नापा" accepted); 60-260 / 30-160 accepted and alerted; danger banner shown before any question; more pregnancy and newborn danger signs; "saans" alone no longer flags; weight no longer means a newborn visit. Verified: `npm test` (33 parser, 15 flow).
+
+**Pending (see `reports/ASHA app design and feasibility.md`):** step 2 checklist flows for pregnancy and newborn (yes / no / not asked); step 3 due list from dates and simpler navigation; step 4 claims tab instead of earnings on every save. Danger-sign phrases need review by a clinician.
+
 ## 2026-11-30 - Built the Android app
 
 **Done:**
